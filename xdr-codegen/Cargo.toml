@@ -10,7 +10,7 @@ publish.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-# thruput-xdr-fmt, in src/bin, is the other command.
+# The other command in src/bin is thruput-xdr-fmt.
 default-run = "thruput-xdr-codegen"
 keywords.workspace = true
 categories.workspace = true
