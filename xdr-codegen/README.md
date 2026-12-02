@@ -12,6 +12,9 @@ the same name. It was called `xdrc` until it was published, and
 [DESIGN.md](DESIGN.md), which says why it exists and how it is built, keeps
 that name. Deferred work is in [TODO.md](TODO.md).
 
+It also installs `thruput-xdr-fmt`, which
+[reindents `.x` files](#formatting-x-files).
+
 ## Installing
 
 From crates.io:
@@ -78,6 +81,51 @@ packaged from. `--version` prints the same.
 the diagnostics if there was an error. `xdr_codegen::rust::generate(&spec,
 &options)` turns the tree into the text of a Rust module. `xdr_codegen::diag`
 formats diagnostics with line and column.
+
+## Formatting `.x` files
+
+```text
+thruput-xdr-fmt [--check] FILE...
+  --check     change nothing; name the files that are not formatted, and
+              fail if there are any
+  --help      print usage and exit
+  --version   print version and exit
+```
+
+`thruput-xdr-fmt` reindents each file in place, and leaves a file that is
+already formatted untouched. `FILE` `-` formats standard input to standard
+output. Exit status: 0 on success, 1 if a file could not be read or
+written, or, under `--check`, is not formatted.
+
+```shell
+thruput-xdr-fmt *.x           # format
+thruput-xdr-fmt --check *.x   # in CI
+```
+
+It changes only whitespace: the indentation of each line, trailing spaces
+and blank lines. It never joins or splits lines. It works from braces,
+brackets and semicolons, without parsing, so it also formats a file that
+does not compile.
+
+- Indentation is two spaces per level, without tabs.
+- Braces indent their contents, except those of a `namespace`.
+- In a union, `case` and `default` line up with the `union`, and the arms
+  are one level in.
+- After a `(`, `[` or `<` left open at the end of a line, the lines up to
+  the closing bracket line up with what follows the opening bracket, or are
+  one level in if nothing follows it.
+- Other continuation lines line up with the line that began the statement.
+- A comment on a line of its own is indented like a declaration at that
+  point. The later lines of a `/* */` comment move with its first.
+- `%` lines are left exactly as they are.
+- Blank lines at the start and end of a file are removed, and several in
+  a row become one.
+
+These are the rules of the Emacs mode it replaces (`xdr-mode.el`, in hogd
+and thruput-protocol), so a file that mode formatted stays as it is, with
+two exceptions: tabs become spaces, and a comment in column 0 is indented
+like any other. The module docs of `src/fmt.rs` give the rules in full. As
+a library, it is `xdr_codegen::fmt::format(src)`.
 
 ## The dialect
 
@@ -353,6 +401,10 @@ cd xdr-codegen/check && cargo test --all-features && cargo test --no-default-fea
   numbers, warnings and errors. `tests/rust.rs` covers what the backend
   rejects, raw identifiers, number forms, comments, markers, union case
   names and forced features. `src/rust/comment.rs` tests comment printing.
+- **Formatter tests:** `tests/fmt.rs` covers each of `thruput-xdr-fmt`'s
+  rules. For every case, for this workspace's `.x` files and for those
+  under `XDRC_CORPUS`, it also checks that formatting changes only
+  whitespace, and that formatting the result again changes nothing.
 - **Golden test:** `tests/golden.rs` regenerates `check/src/generated.rs`
   and `check/src/plain.rs` from `check/check.x` and `check/plain.x`, and
   fails if they differ from the committed files. It leaves the commit out

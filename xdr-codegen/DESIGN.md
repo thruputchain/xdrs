@@ -109,7 +109,8 @@ Out of scope:
 | `src/check.rs` | Checks on names and values after parsing |
 | `src/ast.rs` | The syntax tree |
 | `src/rust/` | The Rust backend: `mod.rs` for types, constants and typedefs; `union.rs`; `rpc.rs`; `comment.rs` |
-| `src/main.rs` | The `thruput-xdr-codegen` command |
+| `src/fmt.rs` | The formatter, which works on lines of text and uses none of the above |
+| `src/bin/` | The commands, `thruput-xdr-codegen` and `thruput-xdr-fmt` |
 | `tests/` | Unit tests, the corpus test and the golden test |
 | `check/` | The crate `thruput-xdrc-check`, which compiles and tests generated code against this workspace |
 

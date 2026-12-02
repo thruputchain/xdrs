@@ -2,7 +2,8 @@
 //! dialect of `.x` files that x23c accepts.
 //!
 //! [`parse`] turns a `.x` file into an [`ast::Spec`]. See [`ast`] for the
-//! dialect and for how comments are attached to definitions.
+//! dialect and for how comments are attached to definitions. [`fmt::format`]
+//! reindents a `.x` file.
 //!
 //! ```
 //! let src = "\
@@ -26,6 +27,7 @@
 pub mod ast;
 mod check;
 pub mod diag;
+pub mod fmt;
 mod lexer;
 mod parser;
 pub mod rust;

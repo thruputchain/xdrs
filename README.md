@@ -50,7 +50,8 @@ On crates.io every crate here is published with a `thruput-` prefix:
 crates keep their library names (`xdrs::`, `xdr_codegen::`); the rpc crates
 are imported by package name (`thruput_rpc_api::`, `thruput_rpc_driver::`).
 `thruput-xdr-codegen` is also the XDR-to-Rust compiler, and installs a
-command of the same name (see [`xdr-codegen/`](xdr-codegen/README.md)).
+command of the same name, along with `thruput-xdr-fmt`, which formats `.x`
+files (see [`xdr-codegen/`](xdr-codegen/README.md)).
 
 ## Versioning and releases
 
