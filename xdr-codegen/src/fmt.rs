@@ -81,6 +81,7 @@ enum Kind {
 
 #[derive(Debug, Default)]
 struct Formatter {
+    /// The formatted text so far.
     out: String,
     /// The braces and brackets open at this point.
     scopes: Vec<Scope>,
@@ -225,7 +226,7 @@ impl Formatter {
             _ => {
                 // Where the statement would be on a line of its own,
                 // wherever it is on this one.
-                self.stmt = self.stmt.or(Some(self.indent(Some(token))));
+                self.stmt.get_or_insert(self.indent(Some(token)));
                 match token {
                     "union" => self.braces = Kind::Union,
                     "namespace" => self.braces = Kind::Namespace,
@@ -273,6 +274,7 @@ fn scan(line: &str, in_comment: bool) -> Scan<'_> {
         } else if let Some(comment) = rest.strip_prefix("/*") {
             let end = comment.find("*/");
             scan.open = end.is_none();
+            // Past the `/*` and the `*/`.
             end.map_or(rest.len(), |end| end + 4)
         } else {
             let word = |c: char| c.is_alphanumeric() || c == '_';

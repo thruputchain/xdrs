@@ -9,24 +9,26 @@ use xdr_codegen::fmt::format;
 #[track_caller]
 fn check(src: &str, expected: &str) {
     let formatted = format(src);
-    pretty(&formatted, expected);
-    invariants(src, &formatted);
-}
-
-#[track_caller]
-fn pretty(formatted: &str, expected: &str) {
     assert!(
         formatted == expected,
         "formatted:\n{formatted}\nexpected:\n{expected}"
     );
+    invariants("this case", src, &formatted);
 }
 
-/// Formatting changes only whitespace, and formatting again changes nothing.
+/// Checks that formatting `src`, the text of `name`, to `formatted` changed
+/// only whitespace, and that formatting again changes nothing.
 #[track_caller]
-fn invariants(src: &str, formatted: &str) {
+fn invariants(name: &str, src: &str, formatted: &str) {
     let text = |s: &str| s.split_whitespace().collect::<String>();
-    assert_eq!(text(src), text(formatted), "changed more than whitespace");
-    pretty(&format(formatted), formatted);
+    assert!(
+        text(src) == text(formatted),
+        "{name}: changed more than whitespace"
+    );
+    assert!(
+        format(formatted) == formatted,
+        "{name}: formatting again changes it"
+    );
 }
 
 #[test]
@@ -579,18 +581,7 @@ fn corpus() {
     }
     for path in &files {
         let src = std::fs::read_to_string(path).unwrap();
-        let formatted = format(&src);
-        let text = |s: &str| s.split_whitespace().collect::<String>();
-        assert!(
-            text(&src) == text(&formatted),
-            "{}: changed more than whitespace",
-            path.display()
-        );
-        assert!(
-            format(&formatted) == formatted,
-            "{}: formatting again changes it",
-            path.display()
-        );
+        invariants(&path.display().to_string(), &src, &format(&src));
     }
     eprintln!("formatted {} files", files.len());
 }

@@ -1,5 +1,6 @@
 //! `thruput-xdr-fmt`: reindents `.x` files in place.
 
+use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -49,7 +50,7 @@ fn main() -> ExitCode {
     let mut ok = true;
     for file in &files {
         let name = file.to_string_lossy();
-        match format(file, check) {
+        match format_file(file, check) {
             Ok(None) => {}
             Ok(Some(line)) => {
                 eprintln!("{name}:{line}: not formatted");
@@ -70,14 +71,15 @@ fn main() -> ExitCode {
 
 /// Formats `file`. Under `check`, changes nothing, and returns the first
 /// line that formatting would change, if there is one.
-fn format(file: &std::ffi::OsStr, check: bool) -> std::io::Result<Option<usize>> {
+fn format_file(file: &OsStr, check: bool) -> std::io::Result<Option<usize>> {
     let stdin = file == "-";
-    let mut src = String::new();
-    if stdin {
+    let src = if stdin {
+        let mut src = String::new();
         std::io::stdin().read_to_string(&mut src)?;
+        src
     } else {
-        src = std::fs::read_to_string(file)?;
-    }
+        std::fs::read_to_string(file)?
+    };
     let formatted = xdr_codegen::fmt::format(&src);
     if check {
         if formatted == src {
