@@ -1,0 +1,97 @@
+//! `thruput-xdr-fmt`: reindents `.x` files in place.
+
+use std::io::{Read, Write};
+use std::process::ExitCode;
+
+const NAME: &str = env!("CARGO_BIN_NAME");
+
+const USAGE: &str = concat!(
+    "usage: ",
+    env!("CARGO_BIN_NAME"),
+    " [--check] FILE...
+  --check     change nothing; name the files that are not formatted, and
+              fail if there are any
+  --help      print usage and exit
+  --version   print version and exit
+FILE `-` formats standard input to standard output.
+"
+);
+
+fn main() -> ExitCode {
+    let mut check = false;
+    let mut files = Vec::new();
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--help") => {
+                print!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            Some("--version") => {
+                println!("{NAME} {}", xdr_codegen::VERSION);
+                return ExitCode::SUCCESS;
+            }
+            Some("--check") => check = true,
+            Some("--") => files.extend(args.by_ref()),
+            Some(text) if text.starts_with('-') && text != "-" => {
+                eprint!("{NAME}: unknown option `{text}`\n{USAGE}");
+                return ExitCode::FAILURE;
+            }
+            _ => files.push(arg),
+        }
+    }
+    if files.is_empty() {
+        eprint!("{NAME}: no input files\n{USAGE}");
+        return ExitCode::FAILURE;
+    }
+
+    let mut ok = true;
+    for file in &files {
+        let name = file.to_string_lossy();
+        match format(file, check) {
+            Ok(None) => {}
+            Ok(Some(line)) => {
+                eprintln!("{name}:{line}: not formatted");
+                ok = false;
+            }
+            Err(e) => {
+                eprintln!("{name}: {e}");
+                ok = false;
+            }
+        }
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Formats `file`. Under `check`, changes nothing, and returns the first
+/// line that formatting would change, if there is one.
+fn format(file: &std::ffi::OsStr, check: bool) -> std::io::Result<Option<usize>> {
+    let stdin = file == "-";
+    let mut src = String::new();
+    if stdin {
+        std::io::stdin().read_to_string(&mut src)?;
+    } else {
+        src = std::fs::read_to_string(file)?;
+    }
+    let formatted = xdr_codegen::fmt::format(&src);
+    if check {
+        if formatted == src {
+            return Ok(None);
+        }
+        let same = |(a, b): &(&str, &str)| a == b;
+        let line = src.lines().zip(formatted.lines()).take_while(same).count();
+        // If every line is the same, the last lacks its newline.
+        return Ok(Some((line + 1).min(src.lines().count())));
+    }
+    if stdin {
+        std::io::stdout().write_all(formatted.as_bytes())?;
+    } else if formatted != src {
+        // An unchanged file keeps its modification time.
+        std::fs::write(file, formatted)?;
+    }
+    Ok(None)
+}
