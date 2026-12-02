@@ -26,7 +26,9 @@
 //!   first line does, which keeps the comment's shape. A `//` line that
 //!   continues the comment after the code on the line above, starting in the
 //!   same column, stays lined up with it.
-//! - **`%` lines** are left alone.
+//! - **`%` lines** are left exactly as they are, trailing spaces included.
+//!   So is an indented line that begins with `%`, which is not a `%` line
+//!   but an error.
 //! - Blank lines at the start and end of the file are removed, and several
 //!   in a row become one. The file ends with a newline.
 //!
@@ -102,22 +104,26 @@ struct Formatter {
 pub fn format(src: &str) -> String {
     let mut f = Formatter::default();
     for line in src.lines() {
-        f.line(line.trim_end());
+        f.line(line);
     }
     f.out
 }
 
 impl Formatter {
     fn line(&mut self, line: &str) {
-        let body = line.trim_start();
         let trailing = self.trailing.take();
+        if self.comment.is_none() && line.trim_start().starts_with('%') {
+            // Its text is passed through, so even its trailing spaces stay.
+            // Indented, it is an error, and moving it to the start of the
+            // line would make it a `%` line.
+            return self.emit(0, line);
+        }
+        let line = line.trim_end();
+        let body = line.trim_start();
         if body.is_empty() {
             // Not at the start of the file, and once for several.
             self.blank = !self.out.is_empty();
             return;
-        }
-        if self.comment.is_none() && line.starts_with('%') {
-            return self.emit(0, line);
         }
 
         let old = column(0, &line[..line.len() - body.len()]);

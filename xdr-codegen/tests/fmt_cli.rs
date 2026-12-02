@@ -34,6 +34,32 @@ fn formats_in_place() {
     assert_eq!(std::fs::read_to_string(&unchanged).unwrap(), FORMATTED);
 }
 
+/// The file is replaced by renaming a new one over it. That leaves nothing
+/// else behind, keeps the file's permissions, and goes through a symbolic
+/// link.
+#[cfg(unix)]
+#[test]
+fn replaces_the_file_whole() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fmt_cli_replace");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("target.x");
+    std::fs::write(&target, UNFORMATTED).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let link = dir.join("link.x");
+    std::os::unix::fs::symlink("target.x", &link).unwrap();
+
+    let out = run(&[], &[&link]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), FORMATTED);
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+    let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+}
+
 #[test]
 fn check_names_unformatted_files_and_changes_nothing() {
     let bad = file("check_bad.x", UNFORMATTED);

@@ -117,7 +117,7 @@ does not compile.
 - Other continuation lines line up with the line that began the statement.
 - A comment on a line of its own is indented like a declaration at that
   point. The later lines of a `/* */` comment move with its first.
-- `%` lines are left alone.
+- `%` lines are left exactly as they are.
 - Blank lines at the start and end of a file are removed, and several in
   a row become one.
 

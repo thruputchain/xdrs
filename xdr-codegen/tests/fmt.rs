@@ -485,6 +485,28 @@ struct S {
     );
 }
 
+/// A `%` line is passed through to C++, where its trailing spaces can
+/// matter, as in a raw string.
+#[test]
+fn literals_keep_trailing_whitespace() {
+    check(
+        "%const char *s = R\"(a  \n%b)\";\t\nint a;  \n",
+        "%const char *s = R\"(a  \n%b)\";\t\nint a;\n",
+    );
+}
+
+/// An indented line that begins with `%` is an error. It is not moved to
+/// the start of the line, where it would be a `%` line: the braces in it
+/// would count when formatting it, and not when formatting the result.
+#[test]
+fn indented_literals() {
+    check("  %{\nint a;\n", "  %{\nint a;\n");
+    check(
+        "struct S {\n\t%}  \nint a;\n};\n",
+        "struct S {\n\t%}  \n  int a;\n};\n",
+    );
+}
+
 #[test]
 fn blank_lines_and_trailing_whitespace() {
     check(

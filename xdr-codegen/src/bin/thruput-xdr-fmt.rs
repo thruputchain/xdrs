@@ -1,6 +1,7 @@
 //! `thruput-xdr-fmt`: reindents `.x` files in place.
 
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 const NAME: &str = env!("CARGO_BIN_NAME");
@@ -91,7 +92,28 @@ fn format(file: &std::ffi::OsStr, check: bool) -> std::io::Result<Option<usize>>
         std::io::stdout().write_all(formatted.as_bytes())?;
     } else if formatted != src {
         // An unchanged file keeps its modification time.
-        std::fs::write(file, formatted)?;
+        replace(Path::new(file), &formatted)?;
     }
     Ok(None)
+}
+
+/// Replaces the contents of `file` with `contents`, or fails leaving the
+/// file as it was.
+///
+/// Writing to the file itself would empty it first, and a write that then
+/// failed, as on a full disk, would lose the source. So this writes a file
+/// beside it and renames that over it.
+fn replace(file: &Path, contents: &str) -> std::io::Result<()> {
+    // The file a symbolic link names, so that the link stays one.
+    let file = std::fs::canonicalize(file)?;
+    let mut temporary = file.clone().into_os_string();
+    temporary.push(format!(".{}.tmp", std::process::id()));
+    let write = || {
+        std::fs::write(&temporary, contents)?;
+        std::fs::set_permissions(&temporary, std::fs::metadata(&file)?.permissions())?;
+        std::fs::rename(&temporary, &file)
+    };
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(&temporary);
+    })
 }
