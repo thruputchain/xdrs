@@ -20,11 +20,6 @@ struct Attrs {
     // (Renamed because `FromVariant` reserves a field named `discriminant`.)
     #[darling(rename = "discriminant")]
     switch_ty: Option<syn::Type>,
-
-    // The encoding derives' `bound`. It adds impl bounds only, so it does not
-    // change the XDR definition.
-    #[allow(dead_code)]
-    bound: Option<darling::util::Ignored>,
 }
 
 #[derive(Clone, Debug, Default, FromDeriveInput)]

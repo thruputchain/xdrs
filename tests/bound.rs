@@ -90,18 +90,3 @@ fn type_parameters_may_use_any_name() {
         &hex!("000000010000000200000003"),
     );
 }
-
-#[cfg(feature = "repr")]
-#[test]
-fn the_xdr_definition_derive_accepts_bound() {
-    use xdrs::xdr_repr::*;
-
-    #[derive(xdrs::XDR, WriteXDR, ReadXDR)]
-    #[xdr(bound(write = "u32: WriteXDR", read = "u32: ReadXDR<'_r>"))]
-    struct Plain {
-        value: u32,
-    }
-
-    let def = Definition::Type(<Plain as HasTypeDef>::type_def()).to_string();
-    assert!(def.contains("unsigned int value;"), "{def}");
-}

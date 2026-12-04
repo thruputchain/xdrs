@@ -28,14 +28,15 @@ pub struct InputAttrs {
     pub bound: Bound,
 }
 
-/// Where-clause predicates for the `WriteXDR` and `ReadXDR` impls, each a
-/// comma-separated list such as `"Vec<T>: WriteXDR"`. The derives add no
-/// bounds of their own, so a generic type states what its fields need.
+/// Where-clause predicates for the `WriteXDR` and `ReadXDR` impls, each
+/// written as a comma-separated list such as `"Vec<T>: WriteXDR"`. The
+/// derives add no bounds of their own, so a generic type states what its
+/// fields need.
 #[derive(Clone, Debug, Default, FromMeta)]
 #[darling(default)]
 pub struct Bound {
-    pub write: Option<String>,
-    pub read: Option<String>,
+    pub write: Vec<syn::WherePredicate>,
+    pub read: Vec<syn::WherePredicate>,
 }
 
 #[derive(Clone, Debug, Default, FromField)]
@@ -120,21 +121,16 @@ impl FieldAttrs {
 }
 
 /// `input`, with `predicates` added to its where clause.
-pub fn with_bound(input: &syn::DeriveInput, predicates: Option<&str>) -> Result<syn::DeriveInput> {
+pub fn with_bound(
+    input: &syn::DeriveInput,
+    predicates: &[syn::WherePredicate],
+) -> syn::DeriveInput {
     let mut input = input.clone();
-    let Some(predicates) = predicates else {
-        return Ok(input);
-    };
-    let parser =
-        syn::punctuated::Punctuated::<syn::WherePredicate, syn::Token![,]>::parse_terminated;
-    let parsed = syn::parse::Parser::parse_str(parser, predicates).map_err(|e| {
-        error(
-            &input.ident,
-            format!("invalid `xdr(bound)` predicates `{predicates}`: {e}"),
-        )
-    })?;
-    input.generics.make_where_clause().predicates.extend(parsed);
-    Ok(input)
+    if !predicates.is_empty() {
+        let where_clause = input.generics.make_where_clause();
+        where_clause.predicates.extend(predicates.iter().cloned());
+    }
+    input
 }
 
 /// The encoding of a union's discriminant, `<T as XDRDiscriminant>::ENCODING`
