@@ -42,6 +42,7 @@ impl Mode {
 pub fn write_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let attrs = InputAttrs::from_derive_input(input)?;
     attrs.check(input)?;
+    let input = &with_bound(input, attrs.bound.write.as_deref())?;
     let krate = attrs.crate_path();
     let impls = write_data(input, &attrs)?;
     let encodes_as = encodes_as_self(input);
@@ -387,6 +388,7 @@ fn named_field_binding(index: usize, field: &syn::Field) -> TokenStream {
 pub fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let attrs = InputAttrs::from_derive_input(input)?;
     attrs.check(input)?;
+    let input = &with_bound(input, attrs.bound.read.as_deref())?;
     let krate = attrs.crate_path();
     let impls = read_data(input, &attrs)?;
 

@@ -157,6 +157,10 @@ use proc_macro::TokenStream;
 ///   names another) and stores the wire discriminant, which is emitted
 ///   verbatim when encoding. An explicit Rust discriminant on the variant
 ///   never goes on the wire.
+/// - `#[xdr(bound(write = "Predicates"))]` - Add where-clause predicates to the
+///   generated impls, for a generic type whose fields need them. For example,
+///   `#[xdr(bound(write = "Vec<T>: WriteXDR"))]` on `Page<T>` bounds the field
+///   type, so `Page<T>` encodes for every `T` whose field type encodes.
 /// - `#[xdr(crate = "path::to::xdrs")]` - Override the path to the `xdrs` crate
 ///   (useful when re-exporting from another crate).
 ///
@@ -174,7 +178,7 @@ use proc_macro::TokenStream;
 ///   infer or propagate trait bounds required by a surrogate type's own generic
 ///   parameters. For example, `#[xdr(into_type = "VecM<T, 8>")]` on a generic
 ///   `Wrapper<T>` will not automatically add `T: WriteXDR`; you must supply the
-///   bound yourself.
+///   bound yourself, on the type or with `#[xdr(bound(write = "..."))]`.
 /// - **Default variant discriminant is not validated.** When a default
 ///   variant is encoded, the writer emits its stored discriminant without
 ///   checking whether it collides with a concrete variant. Encoding a `Default`
@@ -206,6 +210,9 @@ pub fn derive_write_xdr(input: TokenStream) -> TokenStream {
 ///   stored in its first field, which has the union's switch type (`i32`
 ///   unless `#[xdr(discriminant = "T")]` names another). Without a default
 ///   variant, unknown discriminants fail with a decode error.
+/// - `#[xdr(bound(read = "Predicates"))]` - Add where-clause predicates to the
+///   generated impl, as for `WriteXDR`. The predicates may name the reader
+///   lifetime `'_r`, for example `#[xdr(bound(read = "Vec<T>: ReadXDR<'_r>"))]`.
 /// - `#[xdr(crate = "path::to::xdrs")]` - Override the path to the `xdrs` crate
 ///   (useful when re-exporting from another crate).
 ///
@@ -223,7 +230,7 @@ pub fn derive_write_xdr(input: TokenStream) -> TokenStream {
 ///   infer or propagate trait bounds required by a surrogate type's own generic
 ///   parameters. For example, `#[xdr(from_type = "VecM<T, 8>")]` on a generic
 ///   `Wrapper<T>` will not automatically add `T: ReadXDR`; you must supply the
-///   bound yourself.
+///   bound yourself, on the type or with `#[xdr(bound(read = "..."))]`.
 /// - **Borrowed fields need a general lifetime implementation.** A custom
 ///   field type `Borrowed<'a>` must implement `ReadXDR<'r>` whenever `'r: 'a`,
 ///   just like the built-in borrowed types. Implementing only

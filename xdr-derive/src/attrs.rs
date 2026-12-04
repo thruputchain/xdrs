@@ -22,6 +22,20 @@ pub struct InputAttrs {
     /// A union's switch type, which decides how its discriminant is
     /// encoded: `#[xdr(discriminant = "u32")]`.  `i32` if not given.
     pub discriminant: Option<syn::Type>,
+
+    /// Where-clause predicates to add to the derived impls:
+    /// `#[xdr(bound(write = "...", read = "..."))]`.
+    pub bound: Bound,
+}
+
+/// Where-clause predicates for the `WriteXDR` and `ReadXDR` impls, each a
+/// comma-separated list such as `"Vec<T>: WriteXDR"`. The derives add no
+/// bounds of their own, so a generic type states what its fields need.
+#[derive(Clone, Debug, Default, FromMeta)]
+#[darling(default)]
+pub struct Bound {
+    pub write: Option<String>,
+    pub read: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, FromField)]
@@ -103,6 +117,24 @@ impl FieldAttrs {
 
         Ok(())
     }
+}
+
+/// `input`, with `predicates` added to its where clause.
+pub fn with_bound(input: &syn::DeriveInput, predicates: Option<&str>) -> Result<syn::DeriveInput> {
+    let mut input = input.clone();
+    let Some(predicates) = predicates else {
+        return Ok(input);
+    };
+    let parser =
+        syn::punctuated::Punctuated::<syn::WherePredicate, syn::Token![,]>::parse_terminated;
+    let parsed = syn::parse::Parser::parse_str(parser, predicates).map_err(|e| {
+        error(
+            &input.ident,
+            format!("invalid `xdr(bound)` predicates `{predicates}`: {e}"),
+        )
+    })?;
+    input.generics.make_where_clause().predicates.extend(parsed);
+    Ok(input)
 }
 
 /// The encoding of a union's discriminant, `<T as XDRDiscriminant>::ENCODING`
