@@ -66,6 +66,31 @@ fn a_union_takes_bounds_on_its_arm_types() {
     );
 }
 
+/// The derived impls name their own generic parameters, so a type's own
+/// parameters may use any name, including `R`, `F` and `W`.
+#[derive(Debug, PartialEq, Eq, WriteXDR, ReadXDR)]
+#[xdr(bound(
+    write = "R: WriteXDR, F: WriteXDR, W: WriteXDR",
+    read = "R: ReadXDR<'_r>, F: ReadXDR<'_r>, W: ReadXDR<'_r>"
+))]
+struct Triple<R, F, W> {
+    r: R,
+    f: F,
+    w: W,
+}
+
+#[test]
+fn type_parameters_may_use_any_name() {
+    TXS::check_codec(
+        &Triple {
+            r: 1u32,
+            f: 2u32,
+            w: 3u32,
+        },
+        &hex!("000000010000000200000003"),
+    );
+}
+
 #[cfg(feature = "repr")]
 #[test]
 fn the_xdr_definition_derive_accepts_bound() {
