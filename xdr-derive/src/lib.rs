@@ -110,7 +110,8 @@
 //!
 //! The lifetime name `'_r` is reserved for the generated reader lifetime. Types
 //! deriving `ReadXDR` must not declare their own generic lifetime with that
-//! name.
+//! name. The type parameter names `__F`, `__W` and `__R` are reserved in the
+//! same way for the generated writer and reader methods.
 //!
 //! When deriving `WriteXDR`:
 //!
@@ -157,6 +158,10 @@ use proc_macro::TokenStream;
 ///   names another) and stores the wire discriminant, which is emitted
 ///   verbatim when encoding. An explicit Rust discriminant on the variant
 ///   never goes on the wire.
+/// - `#[xdr(bound(write = "Predicates"))]` - Add where-clause predicates to the
+///   generated impls, for a generic type whose fields need them. For example,
+///   `#[xdr(bound(write = "Vec<T>: WriteXDR"))]` on `Page<T>` bounds the field
+///   type, so `Page<T>` encodes for every `T` whose field type encodes.
 /// - `#[xdr(crate = "path::to::xdrs")]` - Override the path to the `xdrs` crate
 ///   (useful when re-exporting from another crate).
 ///
@@ -174,12 +179,15 @@ use proc_macro::TokenStream;
 ///   infer or propagate trait bounds required by a surrogate type's own generic
 ///   parameters. For example, `#[xdr(into_type = "VecM<T, 8>")]` on a generic
 ///   `Wrapper<T>` will not automatically add `T: WriteXDR`; you must supply the
-///   bound yourself.
+///   bound yourself, on the type or with `#[xdr(bound(write = "..."))]`.
 /// - **Default variant discriminant is not validated.** When a default
 ///   variant is encoded, the writer emits its stored discriminant without
 ///   checking whether it collides with a concrete variant. Encoding a `Default`
 ///   with a known discriminant value will produce bytes that the reader decodes
 ///   as the concrete variant, not as `Default`.
+/// - **The type parameter names `__F` and `__W` are reserved.** The generated
+///   write methods use them, so a type deriving `WriteXDR` must not declare
+///   type parameters with those names.
 ///
 #[proc_macro_derive(WriteXDR, attributes(xdr, xdrs))]
 pub fn derive_write_xdr(input: TokenStream) -> TokenStream {
@@ -206,6 +214,9 @@ pub fn derive_write_xdr(input: TokenStream) -> TokenStream {
 ///   stored in its first field, which has the union's switch type (`i32`
 ///   unless `#[xdr(discriminant = "T")]` names another). Without a default
 ///   variant, unknown discriminants fail with a decode error.
+/// - `#[xdr(bound(read = "Predicates"))]` - Add where-clause predicates to the
+///   generated impl, as for `WriteXDR`. The predicates may name the reader
+///   lifetime `'_r`, for example `#[xdr(bound(read = "Vec<T>: ReadXDR<'_r>"))]`.
 /// - `#[xdr(crate = "path::to::xdrs")]` - Override the path to the `xdrs` crate
 ///   (useful when re-exporting from another crate).
 ///
@@ -223,7 +234,7 @@ pub fn derive_write_xdr(input: TokenStream) -> TokenStream {
 ///   infer or propagate trait bounds required by a surrogate type's own generic
 ///   parameters. For example, `#[xdr(from_type = "VecM<T, 8>")]` on a generic
 ///   `Wrapper<T>` will not automatically add `T: ReadXDR`; you must supply the
-///   bound yourself.
+///   bound yourself, on the type or with `#[xdr(bound(read = "..."))]`.
 /// - **Borrowed fields need a general lifetime implementation.** A custom
 ///   field type `Borrowed<'a>` must implement `ReadXDR<'r>` whenever `'r: 'a`,
 ///   just like the built-in borrowed types. Implementing only
@@ -235,6 +246,9 @@ pub fn derive_write_xdr(input: TokenStream) -> TokenStream {
 ///   `'_r` as its reader lifetime. A type deriving `ReadXDR` must not declare a
 ///   generic lifetime parameter with that same name; choose another name for
 ///   user-defined lifetimes.
+/// - **The type parameter names `__F` and `__R` are reserved.** The generated
+///   read methods use them, so a type deriving `ReadXDR` must not declare type
+///   parameters with those names.
 ///
 #[proc_macro_derive(ReadXDR, attributes(xdr, xdrs))]
 pub fn derive_read_xdr(input: TokenStream) -> TokenStream {
