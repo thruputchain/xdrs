@@ -25,7 +25,7 @@ pub struct InputAttrs {
 
     /// Where-clause predicates to add to the derived impls:
     /// `#[xdr(bound(write = "...", read = "..."))]`.
-    pub bound: Bound,
+    pub bound: BoundAttrs,
 }
 
 /// Where-clause predicates for the `WriteXDR` and `ReadXDR` impls, each
@@ -34,7 +34,7 @@ pub struct InputAttrs {
 /// fields need.
 #[derive(Clone, Debug, Default, FromMeta)]
 #[darling(default)]
-pub struct Bound {
+pub struct BoundAttrs {
     pub write: Vec<syn::WherePredicate>,
     pub read: Vec<syn::WherePredicate>,
 }

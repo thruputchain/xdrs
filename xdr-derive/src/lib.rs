@@ -110,7 +110,8 @@
 //!
 //! The lifetime name `'_r` is reserved for the generated reader lifetime. Types
 //! deriving `ReadXDR` must not declare their own generic lifetime with that
-//! name.
+//! name. The type parameter names `__F`, `__W` and `__R` are reserved in the
+//! same way for the generated writer and reader methods.
 //!
 //! When deriving `WriteXDR`:
 //!
@@ -184,6 +185,9 @@ use proc_macro::TokenStream;
 ///   checking whether it collides with a concrete variant. Encoding a `Default`
 ///   with a known discriminant value will produce bytes that the reader decodes
 ///   as the concrete variant, not as `Default`.
+/// - **The type parameter names `__F` and `__W` are reserved.** The generated
+///   write methods use them, so a type deriving `WriteXDR` must not declare
+///   type parameters with those names.
 ///
 #[proc_macro_derive(WriteXDR, attributes(xdr, xdrs))]
 pub fn derive_write_xdr(input: TokenStream) -> TokenStream {
@@ -242,6 +246,9 @@ pub fn derive_write_xdr(input: TokenStream) -> TokenStream {
 ///   `'_r` as its reader lifetime. A type deriving `ReadXDR` must not declare a
 ///   generic lifetime parameter with that same name; choose another name for
 ///   user-defined lifetimes.
+/// - **The type parameter names `__F` and `__R` are reserved.** The generated
+///   read methods use them, so a type deriving `ReadXDR` must not declare type
+///   parameters with those names.
 ///
 #[proc_macro_derive(ReadXDR, attributes(xdr, xdrs))]
 pub fn derive_read_xdr(input: TokenStream) -> TokenStream {
