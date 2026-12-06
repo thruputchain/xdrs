@@ -16,7 +16,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.19.0"
+version = "0.19.1"
 edition = "2024"
 rust-version = "1.96"
 authors = ["Thruput Team"]
@@ -33,9 +33,9 @@ categories = ["encoding"]
 # Cargo requires explicit versions for dependencies when publishing,
 # as path specifications are stripped out. Remember to keep this in sync.
 [workspace.dependencies]
-xdr-derive = { package = "thruput-xdr-derive", path = "xdr-derive", version = "=0.19.0" }
-xdr-repr = { package = "thruput-xdr-repr", path = "xdr-repr", version = "=0.19.0" }
-xdr-common = { package = "thruput-xdr-common", path = "xdr-common", version = "=0.19.0" }
+xdr-derive = { package = "thruput-xdr-derive", path = "xdr-derive", version = "=0.19.1" }
+xdr-repr = { package = "thruput-xdr-repr", path = "xdr-repr", version = "=0.19.1" }
+xdr-common = { package = "thruput-xdr-common", path = "xdr-common", version = "=0.19.1" }
 # The caret requirements below (`xdrs`, `thruput-rpc-driver`,
 # `thruput-rpc-api`) are minimum compatible versions, not the current ones:
 # raise one only for a breaking (minor) release of that crate, or when a
