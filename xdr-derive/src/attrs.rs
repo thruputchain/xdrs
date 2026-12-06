@@ -22,6 +22,21 @@ pub struct InputAttrs {
     /// A union's switch type, which decides how its discriminant is
     /// encoded: `#[xdr(discriminant = "u32")]`.  `i32` if not given.
     pub discriminant: Option<syn::Type>,
+
+    /// Where-clause predicates to add to the derived impls:
+    /// `#[xdr(bound(write = "...", read = "..."))]`.
+    pub bound: BoundAttrs,
+}
+
+/// Where-clause predicates for the `WriteXDR` and `ReadXDR` impls, each
+/// written as a comma-separated list such as `"Vec<T>: WriteXDR"`. The
+/// derives add no bounds of their own, so a generic type states what its
+/// fields need.
+#[derive(Clone, Debug, Default, FromMeta)]
+#[darling(default)]
+pub struct BoundAttrs {
+    pub write: Vec<syn::WherePredicate>,
+    pub read: Vec<syn::WherePredicate>,
 }
 
 #[derive(Clone, Debug, Default, FromField)]
@@ -103,6 +118,19 @@ impl FieldAttrs {
 
         Ok(())
     }
+}
+
+/// `input`, with `predicates` added to its where clause.
+pub fn with_bound(
+    input: &syn::DeriveInput,
+    predicates: &[syn::WherePredicate],
+) -> syn::DeriveInput {
+    let mut input = input.clone();
+    if !predicates.is_empty() {
+        let where_clause = input.generics.make_where_clause();
+        where_clause.predicates.extend(predicates.iter().cloned());
+    }
+    input
 }
 
 /// The encoding of a union's discriminant, `<T as XDRDiscriminant>::ENCODING`

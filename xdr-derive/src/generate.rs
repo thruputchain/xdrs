@@ -42,6 +42,8 @@ impl Mode {
 pub fn write_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let attrs = InputAttrs::from_derive_input(input)?;
     attrs.check(input)?;
+    // Re-bind `input` with the caller's extra where-clause predicates.
+    let input = &with_bound(input, &attrs.bound.write);
     let krate = attrs.crate_path();
     let impls = write_data(input, &attrs)?;
     let encodes_as = encodes_as_self(input);
@@ -92,14 +94,14 @@ fn write_into_type(input: &syn::DeriveInput, into_type: &syn::Type) -> TokenStre
 
     quote! {
         impl #impl_generics __xdrs::WriteXDR for #ty_ident #ty_generics #where_clause {
-            fn write_xdr<F, W: __xdrs::Writer<F>>(&self, w: &mut W) -> __xdrs::WriteResult<()> {
+            fn write_xdr<__F, __W: __xdrs::Writer<__F>>(&self, w: &mut __W) -> __xdrs::WriteResult<()> {
                 <#into_type as __xdrs::WriteXDR>::write_xdr(
                     &::core::convert::Into::into(::core::clone::Clone::clone(self)),
                     w,
                 )
             }
 
-            unsafe fn write_xdr_unchecked<F, W: __xdrs::WriterUnchecked<F>>(&self, w: &mut W) {
+            unsafe fn write_xdr_unchecked<__F, __W: __xdrs::WriterUnchecked<__F>>(&self, w: &mut __W) {
                 unsafe {
                     <#into_type as __xdrs::WriteXDR>::write_xdr_unchecked(
                         &::core::convert::Into::into(::core::clone::Clone::clone(self)),
@@ -130,13 +132,13 @@ fn write_struct(input: &syn::DeriveInput, item: &syn::DataStruct) -> Result<Toke
 
     Ok(quote! {
         impl #impl_generics __xdrs::WriteXDR for #ty_ident #ty_generics #where_clause {
-            fn write_xdr<F, W: __xdrs::Writer<F>>(&self, w: &mut W) -> __xdrs::WriteResult<()> {
+            fn write_xdr<__F, __W: __xdrs::Writer<__F>>(&self, w: &mut __W) -> __xdrs::WriteResult<()> {
                 #(#write_fields)*
                 Ok(())
             }
 
             #[allow(unused_unsafe)]
-            unsafe fn write_xdr_unchecked<F, W: __xdrs::WriterUnchecked<F>>(&self, w: &mut W) {
+            unsafe fn write_xdr_unchecked<__F, __W: __xdrs::WriterUnchecked<__F>>(&self, w: &mut __W) {
                 unsafe {
                     #(#write_fields_unchecked)*
                 }
@@ -209,7 +211,7 @@ fn write_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<TokenStr
 
     Ok(quote! {
         impl #impl_generics __xdrs::WriteXDR for #ty_ident #ty_generics #where_clause {
-            fn write_xdr<F, W: __xdrs::Writer<F>>(&self, __write_xdr_writer: &mut W) -> __xdrs::WriteResult<()> {
+            fn write_xdr<__F, __W: __xdrs::Writer<__F>>(&self, __write_xdr_writer: &mut __W) -> __xdrs::WriteResult<()> {
                 let __xdr_discriminant: i32 = match self {
                     #(#discriminant_arms)*
                 };
@@ -222,7 +224,7 @@ fn write_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<TokenStr
             }
 
             #[allow(unused_unsafe)]
-            unsafe fn write_xdr_unchecked<F, W: __xdrs::WriterUnchecked<F>>(&self, __write_xdr_writer: &mut W) {
+            unsafe fn write_xdr_unchecked<__F, __W: __xdrs::WriterUnchecked<__F>>(&self, __write_xdr_writer: &mut __W) {
                 unsafe {
                     let __xdr_discriminant: i32 = match self {
                         #(#discriminant_arms)*
@@ -260,7 +262,7 @@ fn write_enum_fast(_input: &syn::DeriveInput, _item: &syn::DataEnum) -> Option<T
         }
 
         impl #impl_generics __xdrs::WriteXDR for #ty_ident #ty_generics #where_clause {
-            fn write_xdr<F, W: __xdrs::Writer<F>>(&self, __write_xdr_writer: &mut W) -> __xdrs::Result {
+            fn write_xdr<__F, __W: __xdrs::Writer<__F>>(&self, __write_xdr_writer: &mut __W) -> __xdrs::Result {
                 let d = <Self as __xdrs::XDRDiscriminant>::discriminant(self);
                 __write_xdr_writer.write_i32(d)
             }
@@ -387,6 +389,8 @@ fn named_field_binding(index: usize, field: &syn::Field) -> TokenStream {
 pub fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let attrs = InputAttrs::from_derive_input(input)?;
     attrs.check(input)?;
+    // Re-bind `input` with the caller's extra where-clause predicates.
+    let input = &with_bound(input, &attrs.bound.read);
     let krate = attrs.crate_path();
     let impls = read_data(input, &attrs)?;
 
@@ -424,7 +428,7 @@ fn read_from_type(input: &syn::DeriveInput, from_type: &syn::Type) -> Result<Tok
 
     Ok(quote! {
         impl #impl_generics __xdrs::ReadXDR<'_r> for #ty_ident #ty_generics #where_clause {
-            fn read_xdr<R: __xdrs::Reader<'_r>>(r: &mut R) -> __xdrs::ReadResult<Self> {
+            fn read_xdr<__R: __xdrs::Reader<'_r>>(r: &mut __R) -> __xdrs::ReadResult<Self> {
                 let from_val: #from_type = __xdrs::read_xdr(r)?;
                 Ok(::core::convert::Into::into(from_val))
             }
@@ -445,7 +449,7 @@ fn read_struct(input: &syn::DeriveInput, item: &syn::DataStruct) -> Result<Token
     Ok(quote! {
         impl #impl_generics __xdrs::ReadXDR<'_r> for #ty_ident #ty_generics #where_clause {
             #[cfg_attr(not(target_arch = "riscv32"), inline(always))]
-            fn read_xdr<R: __xdrs::Reader<'_r>>(r: &mut R) -> __xdrs::ReadResult<Self> {
+            fn read_xdr<__R: __xdrs::Reader<'_r>>(r: &mut __R) -> __xdrs::ReadResult<Self> {
                 Ok(#ty_ident #read_fields)
             }
 
@@ -515,8 +519,8 @@ fn read_struct_in_place(input: &syn::DeriveInput, item: &syn::DataStruct) -> Res
     Ok(quote! {
         #[allow(unsafe_code)]
         #[cfg_attr(not(target_arch = "riscv32"), inline)]
-        fn read_xdr_in_place<'__xdrs_s, R: __xdrs::Reader<'_r>>(
-            r: &mut R,
+        fn read_xdr_in_place<'__xdrs_s, __R: __xdrs::Reader<'_r>>(
+            r: &mut __R,
             mut __xdrs_slot: __xdrs::Slot<'__xdrs_s, Self>,
         ) -> __xdrs::ReadResult<__xdrs::Init<'__xdrs_s, Self>> {
             let __xdrs_base: *mut Self = __xdrs_slot.as_mut_ptr();
@@ -604,7 +608,7 @@ fn read_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<TokenStre
 
     Ok(quote! {
         impl #impl_generics __xdrs::ReadXDR<'_r> for #ty_ident #ty_generics #where_clause {
-            fn read_xdr<R: __xdrs::Reader<'_r>>(r: &mut R) -> __xdrs::ReadResult<Self> {
+            fn read_xdr<__R: __xdrs::Reader<'_r>>(r: &mut __R) -> __xdrs::ReadResult<Self> {
                 #read_discrim
 
                 match d {

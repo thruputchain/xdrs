@@ -196,6 +196,10 @@ name = "structs"
 required-features = ["alloc", "derive"]
 
 [[test]]
+name = "bound"
+required-features = ["alloc", "derive"]
+
+[[test]]
 name = "pointer"
 required-features = ["alloc", "derive", "detailed-errors"]
 
