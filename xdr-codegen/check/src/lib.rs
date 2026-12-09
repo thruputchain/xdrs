@@ -65,7 +65,7 @@ impl Seed {
 }
 
 impl Token {
-    pub fn len(self) -> usize {
+    pub fn byte_count(self) -> usize {
         self.into_inner().len()
     }
 }
@@ -421,7 +421,7 @@ mod tests {
         assert_eq!(xdrs::txs::decode::<&Seed>(&bytes).unwrap(), &SEED);
 
         let token = xdrs::txs::decode::<Token>(&[0, 0, 0, 2, 5, 6, 0, 0]).unwrap();
-        assert_eq!(token.len(), 2);
+        assert_eq!(token.byte_count(), 2);
     }
 
     #[test]
