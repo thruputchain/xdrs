@@ -228,10 +228,20 @@ them from the output, along with any comment line that held only markers.
 | `#[rust(ConstWriteXDR)]` | enum, struct, union | Also derive `ConstWriteXDR` |
 | `#[rust(no_debug)]` | enum, struct, union, newtype | Leave out `Debug`. Inline types defined within do not inherit this. |
 | `#[rust(no_eq)]` | enum, struct, union, newtype | Derive only `Clone`, `Debug`, `PartialEq` and `PartialOrd` |
+| `#[rust(private_inner)]` | newtype of an integer, `bool`, `float` or `double` | Keep the wrapped value to the crate: no `From`, `Deref` or `DerefMut`, and `new` and `into_inner` are `pub(crate)`. See below. |
 | `#[doc(hidden)]` | anywhere | Emit `#[doc(hidden)]` after the comment |
 
 `--recursive_type T` boxes `T` everywhere, as `#[rust(box_ptr)]` does for
 a single field.
+
+`#[rust(private_inner)]` is for a value whose representation callers should
+not depend on, such as a time whose unit may change. Code outside the crate
+that includes the generated module can then neither build the newtype from
+its wrapped value nor read that value back, except by encoding or decoding
+it. The crate's own hand-written modules give the type its public API, such
+as constructors named for a unit, through `new` and `into_inner`, which are
+both `const fn`. The derives are the same as any newtype's, so the type
+encodes exactly as it does without the marker.
 
 ## The generated Rust
 
@@ -251,7 +261,7 @@ The module is written to be included in a crate that provides:
 |---|---|
 | `const` | `pub const NAME: u32 = VALUE;`, or `u64` with the marker |
 | `typedef` | `pub type NAME = TYPE;` |
-| `typedef` with `#[rust(newtype)]` | `pub struct NAME { inner: T }` with `From`, `new`, `into_inner`, `Deref` and `DerefMut`. A fixed opaque newtype also gets `AsRef<[u8]>`, hex serde, a hex-string `JsonSchema` and `Copy`. |
+| `typedef` with `#[rust(newtype)]` | `pub struct NAME { inner: T }` with `From`, `new`, `into_inner`, `Deref` and `DerefMut`, or with only a `pub(crate)` `new` and `into_inner` under `#[rust(private_inner)]`. A fixed opaque newtype also gets `AsRef<[u8]>`, hex serde, a hex-string `JsonSchema` and `Copy`. |
 | `enum` | An open newtype `pub struct NAME(pub i32)`, with an associated constant per member, `From<i32>`, `XDRDiscriminant` and `Display`, and under `spec` a `HasTypeDef` that describes the XDR enum. Decoding accepts any `i32`. |
 | `struct` | A `#[repr(C)]` struct with `pub` fields |
 | `union` | A `#[repr(i32)] #[non_exhaustive]` enum with one variant per case label, and an accessor named after the switch variable that returns the discriminant |

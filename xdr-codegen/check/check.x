@@ -30,6 +30,9 @@ struct Tx {
   opaque sig[SIG_SIZE];
 };
 
+// A newtype whose wrapped value only this crate can reach.
+typedef unsigned hyper Ticks; // #[rust(newtype)] #[rust(private_inner)]
+
 typedef Tx TxBatch<MAX_BATCH>;
 typedef unsigned hyper Amount;
 

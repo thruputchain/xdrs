@@ -548,7 +548,15 @@ impl Gen<'_> {
             ItemKind::Typedef(decl) if comment.markers.newtype => {
                 self.newtype(decl, item.span, &comment)
             }
-            ItemKind::Typedef(decl) => self.typedef(decl, item.span, &comment),
+            ItemKind::Typedef(decl) => {
+                if comment.markers.private_inner {
+                    self.error(
+                        decl.name.span,
+                        "`#[rust(private_inner)]` needs `#[rust(newtype)]`",
+                    );
+                }
+                self.typedef(decl, item.span, &comment)
+            }
             ItemKind::Enum(Named { name, body }) => {
                 self.enum_def(&name.name, name.span, body, &comment);
             }
@@ -609,8 +617,26 @@ impl Gen<'_> {
         self.items.push(quote! { #doc pub type #name = #ty; });
     }
 
+    /// Whether a newtype of `ty` can take `#[rust(private_inner)]`: a plain
+    /// number or `bool`, which a `const fn` can move out of its wrapper.
+    fn private_inner_type(ty: &DeclType) -> bool {
+        matches!(
+            ty,
+            DeclType::Plain(
+                TypeSpec::Int
+                    | TypeSpec::UnsignedInt
+                    | TypeSpec::Hyper
+                    | TypeSpec::UnsignedHyper
+                    | TypeSpec::Float
+                    | TypeSpec::Double
+                    | TypeSpec::Bool
+            )
+        )
+    }
+
     /// A typedef marked `#[rust(newtype)]`: a struct wrapping the type, with
-    /// conversions to and from it.
+    /// conversions to and from it, unless `#[rust(private_inner)]` keeps
+    /// them within the crate.
     fn newtype(&mut self, decl: &Declaration, span: Span, comment: &Comment) {
         let markers = comment.markers;
         let name = self.name(&decl.name);
@@ -625,6 +651,13 @@ impl Gen<'_> {
             DeclType::Opaque { len } => Some(len),
             _ => None,
         };
+
+        if markers.private_inner && !Self::private_inner_type(&decl.ty) {
+            self.error(
+                decl.name.span,
+                "`#[rust(private_inner)]` takes a newtype of an integer, `bool`, `float` or `double`",
+            );
+        }
 
         let doc = comment.attrs();
         let derives = self.derives(markers);
@@ -651,6 +684,23 @@ impl Gen<'_> {
                 inner: #inner,
             }
         });
+        if markers.private_inner {
+            // The wrapped value is the crate's business: no `From`, `Deref`
+            // or `DerefMut`, and `new` and `into_inner` are visible only to
+            // the crate's hand-written modules, which give the type its
+            // public API.
+            self.items.push(quote! {
+                impl #name {
+                    pub(crate) const fn into_inner(self) -> #inner {
+                        self.inner
+                    }
+                    pub(crate) const fn new(_inner: #inner) -> Self {
+                        Self { inner: _inner }
+                    }
+                }
+            });
+            return;
+        }
         self.items.push(quote! {
             impl From<#inner> for #name {
                 fn from(_inner: #inner) -> Self {

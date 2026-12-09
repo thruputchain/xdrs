@@ -263,6 +263,27 @@ pub struct Tx {
     pub sig: [u8; SIG_SIZE as usize],
 }
 
+// A newtype whose wrapped value only this crate can reach.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[derive(XDR)]
+#[derive(schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct Ticks {
+    inner: u64,
+}
+
+impl Ticks {
+    pub(crate) const fn into_inner(self) -> u64 {
+        self.inner
+    }
+    pub(crate) const fn new(_inner: u64) -> Self {
+        Self { inner: _inner }
+    }
+}
+
 pub type TxBatch = VecM<Tx, MAX_BATCH>;
 
 pub type Amount = u64;

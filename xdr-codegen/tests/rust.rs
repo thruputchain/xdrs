@@ -79,6 +79,55 @@ fn rejects() {
 }
 
 #[test]
+fn private_inner_keeps_the_wrapped_value_to_the_crate() {
+    let open = rust("typedef unsigned hyper T; // #[rust(newtype)]\n").unwrap();
+    for public in [
+        "impl From<u64> for T",
+        "impl Deref for T",
+        "impl DerefMut for T",
+        "pub fn into_inner(self) -> u64",
+        "pub const fn new(_inner: u64) -> Self",
+    ] {
+        assert!(open.contains(public), "{public}\n{open}");
+    }
+
+    let private =
+        rust("typedef unsigned hyper T; // #[rust(newtype)] #[rust(private_inner)]\n").unwrap();
+    for public in [
+        "From<u64>",
+        "impl Deref",
+        "pub fn",
+        "pub const fn",
+        "pub inner",
+    ] {
+        assert!(!private.contains(public), "{public}\n{private}");
+    }
+    assert!(
+        private.contains("pub(crate) const fn into_inner(self) -> u64"),
+        "{private}"
+    );
+    assert!(
+        private.contains("pub(crate) const fn new(_inner: u64) -> Self"),
+        "{private}"
+    );
+    // The type and its derives are the same either way.
+    let type_of = |code: &str| {
+        let end = code.find("impl").unwrap();
+        code[code.find("#[cfg_attr").unwrap()..end].to_owned()
+    };
+    assert_eq!(type_of(&open), type_of(&private));
+
+    assert_eq!(
+        error("typedef unsigned hyper T; // #[rust(private_inner)]\n"),
+        "t.x:1:24: error: `#[rust(private_inner)]` needs `#[rust(newtype)]`\n"
+    );
+    assert_eq!(
+        error("typedef opaque T[32]; // #[rust(newtype)] #[rust(private_inner)]\n"),
+        "t.x:1:16: error: `#[rust(private_inner)]` takes a newtype of an integer, `bool`, `float` or `double`\n"
+    );
+}
+
+#[test]
 fn rust_keywords_are_raw() {
     let code = rust("struct S { int type; int match; };\n").unwrap();
     assert!(code.contains("pub r#type: i32"), "{code}");
