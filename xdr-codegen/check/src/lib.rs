@@ -52,6 +52,24 @@ impl Ticks {
     }
 }
 
+// Bytes kept private the same way. Only a fixed length can leave its wrapper
+// in a `const fn`.
+impl Seed {
+    pub const fn from_byte(byte: u8) -> Seed {
+        Seed::new([byte; 32])
+    }
+
+    pub const fn first_byte(self) -> u8 {
+        self.into_inner()[0]
+    }
+}
+
+impl Token {
+    pub fn len(self) -> usize {
+        self.into_inner().len()
+    }
+}
+
 pub struct Server;
 
 // Handlers are plain `async fn`s; a concrete reply type refines the trait's
@@ -391,6 +409,19 @@ mod tests {
             let receipt = client.credit(&5, &tx).await.unwrap();
             assert_eq!(receipt.tx, Some(tx));
         });
+    }
+
+    #[test]
+    fn private_inner_bytes_decode_owned_and_in_place() {
+        const SEED: Seed = Seed::from_byte(7);
+        assert_eq!(SEED.first_byte(), 7);
+        let bytes = xdrs::txs::encode(&SEED).unwrap();
+        assert_eq!(bytes, [7; 32]);
+        assert_eq!(xdrs::txs::decode::<Seed>(&bytes).unwrap(), SEED);
+        assert_eq!(xdrs::txs::decode::<&Seed>(&bytes).unwrap(), &SEED);
+
+        let token = xdrs::txs::decode::<Token>(&[0, 0, 0, 2, 5, 6, 0, 0]).unwrap();
+        assert_eq!(token.len(), 2);
     }
 
     #[test]

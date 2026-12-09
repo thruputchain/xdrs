@@ -632,20 +632,22 @@ impl Gen<'_> {
         self.items.push(quote! { #doc pub type #name = #ty; });
     }
 
-    /// Whether a newtype of `ty` can take `#[rust(private_inner)]`: a plain
-    /// number or `bool`, which a `const fn` can move out of its wrapper.
-    fn allows_private_inner(ty: &DeclType) -> bool {
+    /// Whether a `const fn` can move a `ty` out of the newtype that wraps
+    /// it: a plain number or `bool`, or a fixed opaque, none of which has a
+    /// destructor. A named type might, and the generator cannot tell.
+    fn const_into_inner(ty: &DeclType) -> bool {
         matches!(
             ty,
-            DeclType::Plain(
-                TypeSpec::Int
-                    | TypeSpec::UnsignedInt
-                    | TypeSpec::Hyper
-                    | TypeSpec::UnsignedHyper
-                    | TypeSpec::Float
-                    | TypeSpec::Double
-                    | TypeSpec::Bool
-            )
+            DeclType::Opaque { .. }
+                | DeclType::Plain(
+                    TypeSpec::Int
+                        | TypeSpec::UnsignedInt
+                        | TypeSpec::Hyper
+                        | TypeSpec::UnsignedHyper
+                        | TypeSpec::Float
+                        | TypeSpec::Double
+                        | TypeSpec::Bool
+                )
         )
     }
 
@@ -666,13 +668,6 @@ impl Gen<'_> {
             DeclType::Opaque { len } => Some(len),
             _ => None,
         };
-
-        if markers.private_inner && !Self::allows_private_inner(&decl.ty) {
-            self.error(
-                decl.name.span,
-                "`#[rust(private_inner)]` needs a numeric or `bool` newtype",
-            );
-        }
 
         let doc = comment.attrs();
         let derives = self.derives(markers);
@@ -704,9 +699,10 @@ impl Gen<'_> {
             // or `DerefMut`, and `new` and `into_inner` are visible only to
             // the crate's hand-written modules, which give the type its
             // public API.
+            let constness = Self::const_into_inner(&decl.ty).then(|| quote! { const });
             self.items.push(quote! {
                 impl #name {
-                    pub(crate) const fn into_inner(self) -> #inner {
+                    pub(crate) #constness fn into_inner(self) -> #inner {
                         self.inner
                     }
                     pub(crate) const fn new(_inner: #inner) -> Self {
@@ -714,8 +710,57 @@ impl Gen<'_> {
                     }
                 }
             });
-            return;
+        } else {
+            self.newtype_conversions(&name, &inner);
         }
+
+        let Some(len) = opaque_len else { return };
+        let len_tokens = self.len(len);
+        let hex_len = self.hex_len(len);
+        let schema_name = decl.name.name.as_str();
+        if markers.private_inner {
+            // Decoding in place still works; the bytes are not otherwise
+            // lent out, so there is no `AsRef<[u8]>` and no conversion from
+            // a borrowed array.
+            self.push_gated(
+                "xdrs",
+                quote! {
+                    impl<'r: 'a, 'a> ReadXDR<'r> for &'a #name {
+                        fn read_xdr<R: xdrs::Reader<'r>>(r: &mut R) -> xdrs::ReadResult<Self> {
+                            let arr: &[u8; #len_tokens] = xdrs::read_xdr(r)?;
+                            let ptr = arr as *const [u8; #len_tokens] as *const #name;
+                            // SAFETY: the type is a transparent wrapper of the array.
+                            Ok(unsafe { &*ptr })
+                        }
+                    }
+                },
+            );
+        } else {
+            self.opaque_newtype_conversions(&name, &len_tokens);
+        }
+        self.push_gated(
+            "schema",
+            quote! {
+                impl schemars::JsonSchema for #name {
+                    fn schema_name() -> ::std::borrow::Cow<'static, str> {
+                        #schema_name.into()
+                    }
+                    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                        schemars::json_schema!({
+                            "type": "string",
+                            "contentEncoding": "hex",
+                            "contentMediaType": "application/binary",
+                            "minLength": #hex_len,
+                            "maxLength": #hex_len
+                        })
+                    }
+                }
+            },
+        );
+    }
+
+    /// The public conversions between a newtype and the type it wraps.
+    fn newtype_conversions(&mut self, name: &syn::Ident, inner: &TokenStream) {
         self.items.push(quote! {
             impl From<#inner> for #name {
                 fn from(_inner: #inner) -> Self {
@@ -748,11 +793,12 @@ impl Gen<'_> {
                 }
             }
         });
+    }
 
-        let Some(len) = opaque_len else { return };
-        let len_tokens = self.len(len);
-        let hex_len = self.hex_len(len);
-        let schema_name = decl.name.name.as_str();
+    /// What a fixed opaque newtype of `len` bytes adds: its bytes as a
+    /// slice, and a view of a borrowed array as the newtype, which decoding
+    /// in place uses.
+    fn opaque_newtype_conversions(&mut self, name: &syn::Ident, len_tokens: &TokenStream) {
         self.items.push(quote! {
             impl AsRef<[u8]> for #name {
                 fn as_ref(&self) -> &[u8] {
@@ -776,25 +822,6 @@ impl Gen<'_> {
                     fn read_xdr<R: xdrs::Reader<'r>>(r: &mut R) -> xdrs::ReadResult<Self> {
                         let arr: &[u8; #len_tokens] = xdrs::read_xdr(r)?;
                         Ok(Self::from(arr))
-                    }
-                }
-            },
-        );
-        self.push_gated(
-            "schema",
-            quote! {
-                impl schemars::JsonSchema for #name {
-                    fn schema_name() -> ::std::borrow::Cow<'static, str> {
-                        #schema_name.into()
-                    }
-                    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                        schemars::json_schema!({
-                            "type": "string",
-                            "contentEncoding": "hex",
-                            "contentMediaType": "application/binary",
-                            "minLength": #hex_len,
-                            "maxLength": #hex_len
-                        })
                     }
                 }
             },

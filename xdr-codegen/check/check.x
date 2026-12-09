@@ -33,6 +33,10 @@ struct Tx {
 // A newtype whose wrapped value only this crate can reach.
 typedef unsigned hyper Ticks; // #[rust(newtype)] #[rust(private_inner)]
 
+// The same for bytes, of a fixed length and of a variable one.
+typedef opaque Seed[32]; // #[rust(newtype)] #[rust(private_inner)]
+typedef opaque Token<16>; // #[rust(newtype)] #[rust(private_inner)]
+
 typedef Tx TxBatch<MAX_BATCH>;
 typedef unsigned hyper Amount;
 

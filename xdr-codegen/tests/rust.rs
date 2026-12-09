@@ -117,10 +117,30 @@ fn private_inner_keeps_the_wrapped_value_to_the_crate() {
     };
     assert_eq!(type_and_derives(&open), type_and_derives(&private));
 
-    assert_eq!(
-        error("typedef opaque T[32]; // #[rust(newtype)] #[rust(private_inner)]\n"),
-        "t.x:1:16: error: `#[rust(private_inner)]` needs a numeric or `bool` newtype\n"
+    // A fixed opaque keeps its bytes too: it can be decoded in place, but
+    // not viewed as a slice or built from a borrowed array.
+    let bytes = rust("typedef opaque T[32]; // #[rust(newtype)] #[rust(private_inner)]\n").unwrap();
+    for absent in ["AsRef", "From<&'a", "impl Deref", "pub fn", "pub const fn"] {
+        assert!(!bytes.contains(absent), "{absent}\n{bytes}");
+    }
+    assert!(
+        bytes.contains("pub(crate) const fn into_inner(self) -> [u8; 32]"),
+        "{bytes}"
     );
+    assert!(bytes.contains("ReadXDR<'r> for &'a T"), "{bytes}");
+
+    // A type that may have a destructor cannot leave its wrapper in a
+    // `const fn`, so only `new` is one.
+    for src in [
+        "typedef opaque T<16>; // #[rust(newtype)] #[rust(private_inner)]\n",
+        "typedef Other T; // #[rust(newtype)] #[rust(private_inner)]\n",
+    ] {
+        let code = rust(src).unwrap();
+        assert!(code.contains("pub(crate) fn into_inner(self)"), "{code}");
+        assert!(code.contains("pub(crate) const fn new("), "{code}");
+        assert!(!code.contains("impl Deref"), "{code}");
+    }
+
     // Anywhere else the marker would be dropped without effect.
     for (src, at) in [
         (

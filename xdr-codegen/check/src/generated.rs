@@ -284,6 +284,68 @@ impl Ticks {
     }
 }
 
+// The same for bytes, of a fixed length and of a variable one.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[derive(XDR)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Default, Copy)]
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct Seed {
+    #[cfg_attr(feature = "serde", serde(with = "xdr_common::serde_hex"))]
+    inner: [u8; 32],
+}
+
+impl Seed {
+    pub(crate) const fn into_inner(self) -> [u8; 32] {
+        self.inner
+    }
+    pub(crate) const fn new(_inner: [u8; 32]) -> Self {
+        Self { inner: _inner }
+    }
+}
+
+impl<'r: 'a, 'a> ReadXDR<'r> for &'a Seed {
+    fn read_xdr<R: xdrs::Reader<'r>>(r: &mut R) -> xdrs::ReadResult<Self> {
+        let arr: &[u8; 32] = xdrs::read_xdr(r)?;
+        let ptr = arr as *const [u8; 32] as *const Seed;
+        Ok(unsafe { &*ptr })
+    }
+}
+
+impl schemars::JsonSchema for Seed {
+    fn schema_name() -> ::std::borrow::Cow<'static, str> {
+        "Seed".into()
+    }
+    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!(
+            { "type" : "string", "contentEncoding" : "hex", "contentMediaType" :
+            "application/binary", "minLength" : 64, "maxLength" : 64 }
+        )
+    }
+}
+
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[derive(XDR)]
+#[derive(schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct Token {
+    inner: BytesM<16>,
+}
+
+impl Token {
+    pub(crate) fn into_inner(self) -> BytesM<16> {
+        self.inner
+    }
+    pub(crate) const fn new(_inner: BytesM<16>) -> Self {
+        Self { inner: _inner }
+    }
+}
+
 pub type TxBatch = VecM<Tx, MAX_BATCH>;
 
 pub type Amount = u64;
