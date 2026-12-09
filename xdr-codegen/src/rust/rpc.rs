@@ -79,7 +79,9 @@ impl Gen<'_> {
                 .collect();
             let arg_names: Vec<_> = (0..args.len()).map(|i| format_ident!("arg{i}")).collect();
             let indices = (0..args.len()).map(syn::Index::from);
-            let doc = Comment::parse(&proc.comment).attrs();
+            let proc_comment = Comment::parse(&proc.comment);
+            self.no_private_inner(&proc_comment, proc.name.span);
+            let doc = proc_comment.attrs();
 
             trait_fns.push(quote! {
                 #doc

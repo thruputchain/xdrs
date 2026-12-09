@@ -79,6 +79,103 @@ fn rejects() {
 }
 
 #[test]
+fn private_inner_keeps_the_wrapped_value_to_the_crate() {
+    let open = rust("typedef unsigned hyper T; // #[rust(newtype)]\n").unwrap();
+    for public in [
+        "impl From<u64> for T",
+        "impl Deref for T",
+        "impl DerefMut for T",
+        "pub fn into_inner(self) -> u64",
+        "pub const fn new(_inner: u64) -> Self",
+    ] {
+        assert!(open.contains(public), "{public}\n{open}");
+    }
+
+    let private =
+        rust("typedef unsigned hyper T; // #[rust(newtype)] #[rust(private_inner)]\n").unwrap();
+    for absent in [
+        "From<u64>",
+        "impl Deref",
+        "pub fn",
+        "pub const fn",
+        "pub inner",
+    ] {
+        assert!(!private.contains(absent), "{absent}\n{private}");
+    }
+    assert!(
+        private.contains("pub(crate) const fn into_inner(self) -> u64"),
+        "{private}"
+    );
+    assert!(
+        private.contains("pub(crate) const fn new(_inner: u64) -> Self"),
+        "{private}"
+    );
+    // The same either way.
+    let type_and_derives = |code: &str| {
+        let end = code.find("impl").unwrap();
+        code[code.find("#[cfg_attr").unwrap()..end].to_owned()
+    };
+    assert_eq!(type_and_derives(&open), type_and_derives(&private));
+
+    // A fixed opaque keeps its bytes too: it can be decoded in place, but
+    // not viewed as a slice or built from a borrowed array.
+    let bytes = rust("typedef opaque T[32]; // #[rust(newtype)] #[rust(private_inner)]\n").unwrap();
+    for absent in ["AsRef", "From<&'a", "impl Deref", "pub fn", "pub const fn"] {
+        assert!(!bytes.contains(absent), "{absent}\n{bytes}");
+    }
+    assert!(
+        bytes.contains("pub(crate) const fn into_inner(self) -> [u8; 32]"),
+        "{bytes}"
+    );
+    assert!(bytes.contains("ReadXDR<'r> for &'a T"), "{bytes}");
+
+    // A type that may have a destructor cannot leave its wrapper in a
+    // `const fn`, so only `new` is one.
+    for src in [
+        "typedef opaque T<16>; // #[rust(newtype)] #[rust(private_inner)]\n",
+        "typedef Other T; // #[rust(newtype)] #[rust(private_inner)]\n",
+    ] {
+        let code = rust(src).unwrap();
+        assert!(code.contains("pub(crate) fn into_inner(self)"), "{code}");
+        assert!(code.contains("pub(crate) const fn new("), "{code}");
+        assert!(!code.contains("impl Deref"), "{code}");
+    }
+
+    // Anywhere else the marker would be dropped without effect.
+    for (src, at) in [
+        (
+            "typedef unsigned hyper T; // #[rust(private_inner)]\n",
+            "1:24",
+        ),
+        ("// #[rust(private_inner)]\nenum E { A = 0 };\n", "2:6"),
+        ("// #[rust(private_inner)]\nstruct S { int a; };\n", "2:8"),
+        (
+            "// #[rust(private_inner)]\nunion U switch (int k) { case 1: void; };\n",
+            "2:7",
+        ),
+        ("// #[rust(private_inner)]\nconst K = 1;\n", "2:7"),
+        ("struct S { int a; // #[rust(private_inner)]\n};\n", "1:16"),
+        ("enum E { A = 0 // #[rust(private_inner)]\n};\n", "1:10"),
+        (
+            "union U switch (int k) { case 1: int a; // #[rust(private_inner)]\n};\n",
+            "1:34",
+        ),
+        (
+            "program P { version V { void f(void) = 0; // #[rust(private_inner)]\n} = 1; } = 9;\n",
+            "1:30",
+        ),
+    ] {
+        assert_eq!(
+            error(src),
+            format!(
+                "t.x:{at}: error: `#[rust(private_inner)]` goes on a typedef marked `#[rust(newtype)]`\n"
+            ),
+            "{src}"
+        );
+    }
+}
+
+#[test]
 fn rust_keywords_are_raw() {
     let code = rust("struct S { int type; int match; };\n").unwrap();
     assert!(code.contains("pub r#type: i32"), "{code}");

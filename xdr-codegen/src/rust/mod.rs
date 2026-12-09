@@ -548,20 +548,43 @@ impl Gen<'_> {
             ItemKind::Typedef(decl) if comment.markers.newtype => {
                 self.newtype(decl, item.span, &comment)
             }
-            ItemKind::Typedef(decl) => self.typedef(decl, item.span, &comment),
+            ItemKind::Typedef(decl) => {
+                self.no_private_inner(&comment, decl.name.span);
+                self.typedef(decl, item.span, &comment)
+            }
             ItemKind::Enum(Named { name, body }) => {
+                self.no_private_inner(&comment, name.span);
                 self.enum_def(&name.name, name.span, body, &comment);
             }
             ItemKind::Struct(Named { name, body }) => {
+                self.no_private_inner(&comment, name.span);
                 self.struct_def(&name.name, name.span, body, &comment);
             }
             ItemKind::Union(Named { name, body }) => {
+                self.no_private_inner(&comment, name.span);
                 self.union_def(&name.name, name.span, body, &comment);
             }
-            ItemKind::Const(c) => self.constant(c, &comment),
-            ItemKind::Program(p) => self.program(p, &comment),
+            ItemKind::Const(c) => {
+                self.no_private_inner(&comment, c.name.span);
+                self.constant(c, &comment)
+            }
+            ItemKind::Program(p) => {
+                self.no_private_inner(&comment, p.name.span);
+                self.program(p, &comment)
+            }
             ItemKind::Namespace(ns) => self.items(&ns.body),
             ItemKind::Literal(_) => {}
+        }
+    }
+
+    /// Rejects `#[rust(private_inner)]` in the comment of anything but a
+    /// newtype, where it would otherwise be dropped without effect.
+    pub(super) fn no_private_inner(&mut self, comment: &Comment, span: Span) {
+        if comment.markers.private_inner {
+            self.error(
+                span,
+                "`#[rust(private_inner)]` goes on a typedef marked `#[rust(newtype)]`",
+            );
         }
     }
 
@@ -609,8 +632,28 @@ impl Gen<'_> {
         self.items.push(quote! { #doc pub type #name = #ty; });
     }
 
+    /// Whether a `const fn` can move a `ty` out of the newtype that wraps
+    /// it: a plain number or `bool`, or a fixed opaque, none of which has a
+    /// destructor. A named type might, and the generator cannot tell.
+    fn const_into_inner(ty: &DeclType) -> bool {
+        matches!(
+            ty,
+            DeclType::Opaque { .. }
+                | DeclType::Plain(
+                    TypeSpec::Int
+                        | TypeSpec::UnsignedInt
+                        | TypeSpec::Hyper
+                        | TypeSpec::UnsignedHyper
+                        | TypeSpec::Float
+                        | TypeSpec::Double
+                        | TypeSpec::Bool
+                )
+        )
+    }
+
     /// A typedef marked `#[rust(newtype)]`: a struct wrapping the type, with
-    /// conversions to and from it.
+    /// conversions to and from it, unless `#[rust(private_inner)]` keeps
+    /// them within the crate.
     fn newtype(&mut self, decl: &Declaration, span: Span, comment: &Comment) {
         let markers = comment.markers;
         let name = self.name(&decl.name);
@@ -651,6 +694,73 @@ impl Gen<'_> {
                 inner: #inner,
             }
         });
+        if markers.private_inner {
+            // The wrapped value is the crate's business: no `From`, `Deref`
+            // or `DerefMut`, and `new` and `into_inner` are visible only to
+            // the crate's hand-written modules, which give the type its
+            // public API.
+            let constness = Self::const_into_inner(&decl.ty).then(|| quote! { const });
+            self.items.push(quote! {
+                impl #name {
+                    pub(crate) #constness fn into_inner(self) -> #inner {
+                        self.inner
+                    }
+                    pub(crate) const fn new(_inner: #inner) -> Self {
+                        Self { inner: _inner }
+                    }
+                }
+            });
+        } else {
+            self.newtype_conversions(&name, &inner);
+        }
+
+        let Some(len) = opaque_len else { return };
+        let len_tokens = self.len(len);
+        let hex_len = self.hex_len(len);
+        let schema_name = decl.name.name.as_str();
+        if markers.private_inner {
+            // Decoding in place still works; the bytes are not otherwise
+            // lent out, so there is no `AsRef<[u8]>` and no conversion from
+            // a borrowed array.
+            self.push_gated(
+                "xdrs",
+                quote! {
+                    impl<'r: 'a, 'a> ReadXDR<'r> for &'a #name {
+                        fn read_xdr<R: xdrs::Reader<'r>>(r: &mut R) -> xdrs::ReadResult<Self> {
+                            let arr: &[u8; #len_tokens] = xdrs::read_xdr(r)?;
+                            let ptr = arr as *const [u8; #len_tokens] as *const #name;
+                            // SAFETY: the type is a transparent wrapper of the array.
+                            Ok(unsafe { &*ptr })
+                        }
+                    }
+                },
+            );
+        } else {
+            self.opaque_newtype_conversions(&name, &len_tokens);
+        }
+        self.push_gated(
+            "schema",
+            quote! {
+                impl schemars::JsonSchema for #name {
+                    fn schema_name() -> ::std::borrow::Cow<'static, str> {
+                        #schema_name.into()
+                    }
+                    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                        schemars::json_schema!({
+                            "type": "string",
+                            "contentEncoding": "hex",
+                            "contentMediaType": "application/binary",
+                            "minLength": #hex_len,
+                            "maxLength": #hex_len
+                        })
+                    }
+                }
+            },
+        );
+    }
+
+    /// The public conversions between a newtype and the type it wraps.
+    fn newtype_conversions(&mut self, name: &syn::Ident, inner: &TokenStream) {
         self.items.push(quote! {
             impl From<#inner> for #name {
                 fn from(_inner: #inner) -> Self {
@@ -683,11 +793,12 @@ impl Gen<'_> {
                 }
             }
         });
+    }
 
-        let Some(len) = opaque_len else { return };
-        let len_tokens = self.len(len);
-        let hex_len = self.hex_len(len);
-        let schema_name = decl.name.name.as_str();
+    /// What a fixed opaque newtype of `len` bytes adds: its bytes as a
+    /// slice, and a view of a borrowed array as the newtype, which decoding
+    /// in place uses.
+    fn opaque_newtype_conversions(&mut self, name: &syn::Ident, len_tokens: &TokenStream) {
         self.items.push(quote! {
             impl AsRef<[u8]> for #name {
                 fn as_ref(&self) -> &[u8] {
@@ -711,25 +822,6 @@ impl Gen<'_> {
                     fn read_xdr<R: xdrs::Reader<'r>>(r: &mut R) -> xdrs::ReadResult<Self> {
                         let arr: &[u8; #len_tokens] = xdrs::read_xdr(r)?;
                         Ok(Self::from(arr))
-                    }
-                }
-            },
-        );
-        self.push_gated(
-            "schema",
-            quote! {
-                impl schemars::JsonSchema for #name {
-                    fn schema_name() -> ::std::borrow::Cow<'static, str> {
-                        #schema_name.into()
-                    }
-                    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                        schemars::json_schema!({
-                            "type": "string",
-                            "contentEncoding": "hex",
-                            "contentMediaType": "application/binary",
-                            "minLength": #hex_len,
-                            "maxLength": #hex_len
-                        })
                     }
                 }
             },
@@ -766,6 +858,7 @@ impl Gen<'_> {
         for member in &body.fields {
             let Some(decl) = &member.decl else { continue };
             let field_comment = Comment::parse(&member.comment);
+            self.no_private_inner(&field_comment, decl.name.span);
             let inline_name = format!("{name}_{}", decl.name.name);
             let ty = self.decl_type(
                 &decl.ty,
@@ -826,7 +919,9 @@ impl Gen<'_> {
         let mut arms = Vec::new();
         let mut spec_members = Vec::new();
         for member in &body.members {
-            let doc = Comment::parse(&member.comment).attrs();
+            let member_comment = Comment::parse(&member.comment);
+            self.no_private_inner(&member_comment, member.name.span);
+            let doc = member_comment.attrs();
             let ident = self.name(&member.name);
             let value = self.member_value(&member.value, body);
             consts.push(quote! { #doc pub const #ident: Self = Self(#value); });

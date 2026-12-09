@@ -20,6 +20,56 @@ pub struct BorrowedHash<'a> {
     pub hash: &'a Hash,
 }
 
+/// A `private_inner` newtype gets its public API from the crate that includes
+/// the generated module, here in units of a hundred ticks.
+///
+/// Another crate can neither wrap a value nor read one back:
+///
+/// ```compile_fail,E0624
+/// let _ = thruput_xdrc_check::Ticks::new(1);
+/// ```
+///
+/// ```compile_fail,E0624
+/// let _ = thruput_xdrc_check::Ticks::ZERO.into_inner();
+/// ```
+///
+/// ```compile_fail,E0277
+/// let _ = thruput_xdrc_check::Ticks::from(1u64);
+/// ```
+///
+/// ```compile_fail,E0614
+/// let _ = *thruput_xdrc_check::Ticks::ZERO;
+/// ```
+impl Ticks {
+    pub const ZERO: Ticks = Ticks::new(0);
+
+    pub const fn from_hundreds(hundreds: u64) -> Ticks {
+        Ticks::new(hundreds * 100)
+    }
+
+    pub const fn as_hundreds(self) -> u64 {
+        self.into_inner() / 100
+    }
+}
+
+// Bytes kept private the same way. Only a fixed length can leave its wrapper
+// in a `const fn`.
+impl Seed {
+    pub const fn from_byte(byte: u8) -> Seed {
+        Seed::new([byte; 32])
+    }
+
+    pub const fn first_byte(self) -> u8 {
+        self.into_inner()[0]
+    }
+}
+
+impl Token {
+    pub fn byte_count(self) -> usize {
+        self.into_inner().len()
+    }
+}
+
 pub struct Server;
 
 // Handlers are plain `async fn`s; a concrete reply type refines the trait's
@@ -359,6 +409,29 @@ mod tests {
             let receipt = client.credit(&5, &tx).await.unwrap();
             assert_eq!(receipt.tx, Some(tx));
         });
+    }
+
+    #[test]
+    fn private_inner_bytes_decode_owned_and_in_place() {
+        const SEED: Seed = Seed::from_byte(7);
+        assert_eq!(SEED.first_byte(), 7);
+        let bytes = xdrs::txs::encode(&SEED).unwrap();
+        assert_eq!(bytes, [7; 32]);
+        assert_eq!(xdrs::txs::decode::<Seed>(&bytes).unwrap(), SEED);
+        assert_eq!(xdrs::txs::decode::<&Seed>(&bytes).unwrap(), &SEED);
+
+        let token = xdrs::txs::decode::<Token>(&[0, 0, 0, 2, 5, 6, 0, 0]).unwrap();
+        assert_eq!(token.byte_count(), 2);
+    }
+
+    #[test]
+    fn private_inner_newtype_encodes_as_its_wrapped_value() {
+        const SOME_TICKS: Ticks = Ticks::from_hundreds(36);
+        assert_eq!(SOME_TICKS.as_hundreds(), 36);
+        assert!(Ticks::ZERO < SOME_TICKS);
+        let bytes = xdrs::txs::encode(&SOME_TICKS).unwrap();
+        assert_eq!(bytes, xdrs::txs::encode(&3_600u64).unwrap());
+        assert_eq!(xdrs::txs::decode::<Ticks>(&bytes).unwrap(), SOME_TICKS);
     }
 
     #[test]
