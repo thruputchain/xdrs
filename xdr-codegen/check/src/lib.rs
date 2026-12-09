@@ -20,26 +20,27 @@ pub struct BorrowedHash<'a> {
     pub hash: &'a Hash,
 }
 
-// A `private_inner` newtype gets its public API from the crate that includes
-// the generated module, here in units of a hundred ticks.
+/// A `private_inner` newtype gets its public API from the crate that includes
+/// the generated module, here in units of a hundred ticks.
+///
+/// Another crate can neither wrap a value nor read one back:
+///
+/// ```compile_fail,E0624
+/// let _ = thruput_xdrc_check::Ticks::new(1);
+/// ```
+///
+/// ```compile_fail,E0624
+/// let _ = thruput_xdrc_check::Ticks::ZERO.into_inner();
+/// ```
+///
+/// ```compile_fail,E0277
+/// let _ = thruput_xdrc_check::Ticks::from(1u64);
+/// ```
+///
+/// ```compile_fail,E0614
+/// let _ = *thruput_xdrc_check::Ticks::ZERO;
+/// ```
 impl Ticks {
-    /// Another crate can neither wrap a value nor read one back:
-    ///
-    /// ```compile_fail,E0624
-    /// let _ = thruput_xdrc_check::Ticks::new(1);
-    /// ```
-    ///
-    /// ```compile_fail,E0624
-    /// let _ = thruput_xdrc_check::Ticks::ZERO.into_inner();
-    /// ```
-    ///
-    /// ```compile_fail,E0277
-    /// let _ = thruput_xdrc_check::Ticks::from(1u64);
-    /// ```
-    ///
-    /// ```compile_fail,E0614
-    /// let _ = *thruput_xdrc_check::Ticks::ZERO;
-    /// ```
     pub const ZERO: Ticks = Ticks::new(0);
 
     pub const fn from_hundreds(hundreds: u64) -> Ticks {
@@ -394,12 +395,12 @@ mod tests {
 
     #[test]
     fn private_inner_newtype_encodes_as_its_wrapped_value() {
-        const HOUR: Ticks = Ticks::from_hundreds(36);
-        assert_eq!(HOUR.as_hundreds(), 36);
-        assert!(Ticks::ZERO < HOUR);
-        let bytes = xdrs::txs::encode(&HOUR).unwrap();
+        const SOME_TICKS: Ticks = Ticks::from_hundreds(36);
+        assert_eq!(SOME_TICKS.as_hundreds(), 36);
+        assert!(Ticks::ZERO < SOME_TICKS);
+        let bytes = xdrs::txs::encode(&SOME_TICKS).unwrap();
         assert_eq!(bytes, xdrs::txs::encode(&3_600u64).unwrap());
-        assert_eq!(xdrs::txs::decode::<Ticks>(&bytes).unwrap(), HOUR);
+        assert_eq!(xdrs::txs::decode::<Ticks>(&bytes).unwrap(), SOME_TICKS);
     }
 
     #[test]

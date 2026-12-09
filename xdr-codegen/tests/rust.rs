@@ -93,14 +93,14 @@ fn private_inner_keeps_the_wrapped_value_to_the_crate() {
 
     let private =
         rust("typedef unsigned hyper T; // #[rust(newtype)] #[rust(private_inner)]\n").unwrap();
-    for public in [
+    for absent in [
         "From<u64>",
         "impl Deref",
         "pub fn",
         "pub const fn",
         "pub inner",
     ] {
-        assert!(!private.contains(public), "{public}\n{private}");
+        assert!(!private.contains(absent), "{absent}\n{private}");
     }
     assert!(
         private.contains("pub(crate) const fn into_inner(self) -> u64"),
@@ -110,21 +110,49 @@ fn private_inner_keeps_the_wrapped_value_to_the_crate() {
         private.contains("pub(crate) const fn new(_inner: u64) -> Self"),
         "{private}"
     );
-    // The type and its derives are the same either way.
-    let type_of = |code: &str| {
+    // The same either way.
+    let type_and_derives = |code: &str| {
         let end = code.find("impl").unwrap();
         code[code.find("#[cfg_attr").unwrap()..end].to_owned()
     };
-    assert_eq!(type_of(&open), type_of(&private));
+    assert_eq!(type_and_derives(&open), type_and_derives(&private));
 
     assert_eq!(
-        error("typedef unsigned hyper T; // #[rust(private_inner)]\n"),
-        "t.x:1:24: error: `#[rust(private_inner)]` needs `#[rust(newtype)]`\n"
-    );
-    assert_eq!(
         error("typedef opaque T[32]; // #[rust(newtype)] #[rust(private_inner)]\n"),
-        "t.x:1:16: error: `#[rust(private_inner)]` takes a newtype of an integer, `bool`, `float` or `double`\n"
+        "t.x:1:16: error: `#[rust(private_inner)]` needs a numeric or `bool` newtype\n"
     );
+    // Anywhere else the marker would be dropped without effect.
+    for (src, at) in [
+        (
+            "typedef unsigned hyper T; // #[rust(private_inner)]\n",
+            "1:24",
+        ),
+        ("// #[rust(private_inner)]\nenum E { A = 0 };\n", "2:6"),
+        ("// #[rust(private_inner)]\nstruct S { int a; };\n", "2:8"),
+        (
+            "// #[rust(private_inner)]\nunion U switch (int k) { case 1: void; };\n",
+            "2:7",
+        ),
+        ("// #[rust(private_inner)]\nconst K = 1;\n", "2:7"),
+        ("struct S { int a; // #[rust(private_inner)]\n};\n", "1:16"),
+        ("enum E { A = 0 // #[rust(private_inner)]\n};\n", "1:10"),
+        (
+            "union U switch (int k) { case 1: int a; // #[rust(private_inner)]\n};\n",
+            "1:34",
+        ),
+        (
+            "program P { version V { void f(void) = 0; // #[rust(private_inner)]\n} = 1; } = 9;\n",
+            "1:30",
+        ),
+    ] {
+        assert_eq!(
+            error(src),
+            format!(
+                "t.x:{at}: error: `#[rust(private_inner)]` goes on a typedef marked `#[rust(newtype)]`\n"
+            ),
+            "{src}"
+        );
+    }
 }
 
 #[test]

@@ -549,27 +549,42 @@ impl Gen<'_> {
                 self.newtype(decl, item.span, &comment)
             }
             ItemKind::Typedef(decl) => {
-                if comment.markers.private_inner {
-                    self.error(
-                        decl.name.span,
-                        "`#[rust(private_inner)]` needs `#[rust(newtype)]`",
-                    );
-                }
+                self.no_private_inner(&comment, decl.name.span);
                 self.typedef(decl, item.span, &comment)
             }
             ItemKind::Enum(Named { name, body }) => {
+                self.no_private_inner(&comment, name.span);
                 self.enum_def(&name.name, name.span, body, &comment);
             }
             ItemKind::Struct(Named { name, body }) => {
+                self.no_private_inner(&comment, name.span);
                 self.struct_def(&name.name, name.span, body, &comment);
             }
             ItemKind::Union(Named { name, body }) => {
+                self.no_private_inner(&comment, name.span);
                 self.union_def(&name.name, name.span, body, &comment);
             }
-            ItemKind::Const(c) => self.constant(c, &comment),
-            ItemKind::Program(p) => self.program(p, &comment),
+            ItemKind::Const(c) => {
+                self.no_private_inner(&comment, c.name.span);
+                self.constant(c, &comment)
+            }
+            ItemKind::Program(p) => {
+                self.no_private_inner(&comment, p.name.span);
+                self.program(p, &comment)
+            }
             ItemKind::Namespace(ns) => self.items(&ns.body),
             ItemKind::Literal(_) => {}
+        }
+    }
+
+    /// Rejects `#[rust(private_inner)]` in the comment of anything but a
+    /// newtype, where it would otherwise be dropped without effect.
+    pub(super) fn no_private_inner(&mut self, comment: &Comment, span: Span) {
+        if comment.markers.private_inner {
+            self.error(
+                span,
+                "`#[rust(private_inner)]` goes on a typedef marked `#[rust(newtype)]`",
+            );
         }
     }
 
@@ -619,7 +634,7 @@ impl Gen<'_> {
 
     /// Whether a newtype of `ty` can take `#[rust(private_inner)]`: a plain
     /// number or `bool`, which a `const fn` can move out of its wrapper.
-    fn private_inner_type(ty: &DeclType) -> bool {
+    fn allows_private_inner(ty: &DeclType) -> bool {
         matches!(
             ty,
             DeclType::Plain(
@@ -652,10 +667,10 @@ impl Gen<'_> {
             _ => None,
         };
 
-        if markers.private_inner && !Self::private_inner_type(&decl.ty) {
+        if markers.private_inner && !Self::allows_private_inner(&decl.ty) {
             self.error(
                 decl.name.span,
-                "`#[rust(private_inner)]` takes a newtype of an integer, `bool`, `float` or `double`",
+                "`#[rust(private_inner)]` needs a numeric or `bool` newtype",
             );
         }
 
@@ -816,6 +831,7 @@ impl Gen<'_> {
         for member in &body.fields {
             let Some(decl) = &member.decl else { continue };
             let field_comment = Comment::parse(&member.comment);
+            self.no_private_inner(&field_comment, decl.name.span);
             let inline_name = format!("{name}_{}", decl.name.name);
             let ty = self.decl_type(
                 &decl.ty,
@@ -876,7 +892,9 @@ impl Gen<'_> {
         let mut arms = Vec::new();
         let mut spec_members = Vec::new();
         for member in &body.members {
-            let doc = Comment::parse(&member.comment).attrs();
+            let member_comment = Comment::parse(&member.comment);
+            self.no_private_inner(&member_comment, member.name.span);
+            let doc = member_comment.attrs();
             let ident = self.name(&member.name);
             let value = self.member_value(&member.value, body);
             consts.push(quote! { #doc pub const #ident: Self = Self(#value); });
