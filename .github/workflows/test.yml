@@ -40,7 +40,7 @@ jobs:
       RUSTFLAGS: "--deny warnings"
       RUSTDOCFLAGS: "--deny warnings"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Rust 1.96.0
@@ -115,7 +115,7 @@ jobs:
       RUSTFLAGS: "--deny warnings"
       RUSTDOCFLAGS: "--deny warnings"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up pinned nightly
@@ -137,7 +137,7 @@ jobs:
     name: Miri (loopback call path)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up pinned nightly
@@ -160,7 +160,7 @@ jobs:
     # No RUSTFLAGS here: it would replace rv32-size-test's SDK target
     # rustflags, which already deny warnings.
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build with the thruput-sdk-rs rv32 config
@@ -178,7 +178,7 @@ jobs:
       RUSTFLAGS: "--deny warnings"
       RUSTDOCFLAGS: "--deny warnings"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up current stable
