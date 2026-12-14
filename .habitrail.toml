@@ -1,0 +1,2 @@
+[workspaces]
+include = [".", "rv32-size-test", "xdr-derive"]

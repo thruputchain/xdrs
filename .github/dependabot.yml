@@ -1,0 +1,35 @@
+# Dependency updates, each behind the org's 8-day cooldown (matching
+# .cargo/cooldown.toml), which first-party packages skip. Written by
+# habitrail; yours from here on. habitrail checks that every workspace,
+# npm project and composite action is covered, with the cooldown.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories:
+      - /
+      - /rv32-size-test
+      - /xdr-derive
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 8
+      exclude:
+        - "thruput" # first-party crates
+        - "thruput-*" # first-party crates
+    open-pull-requests-limit: 3
+    groups:
+      rust-dependencies:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directories:
+      - /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 8
+      exclude:
+        - "thruputchain/*" # shared org actions
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ["*"]
