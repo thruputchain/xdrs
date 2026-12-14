@@ -20,13 +20,17 @@ jobs:
     # (No registry credentials here: every dependency comes from crates.io.)
     permissions:
       contents: read
-    uses: thruputchain/actions/.github/workflows/rust-dependency-policy.yml@484be875e4e630d26594110bcc0ab6bf42eeaba7
+    uses: thruputchain/actions/.github/workflows/rust-dependency-policy.yml@334358a82e2460e601b6e2734b7f42dc55dbe482
+    with:
+      manifest-paths: >-
+        rv32-size-test/Cargo.toml
+        xdr-derive/Cargo.toml
 
   # Lint this repo's workflows
   workflow-lint:
     permissions:
       contents: read
-    uses: thruputchain/actions/.github/workflows/workflow-lint.yml@484be875e4e630d26594110bcc0ab6bf42eeaba7
+    uses: thruputchain/actions/.github/workflows/workflow-lint.yml@334358a82e2460e601b6e2734b7f42dc55dbe482
 
   stable:
     needs: dependency-policy # don't build anything until deps are known to be clean
@@ -40,7 +44,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Rust 1.96.0
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.96.0
           components: rustfmt,clippy
@@ -115,7 +119,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up pinned nightly
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: nightly-2026-05-26
           components: rust-src
@@ -137,7 +141,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up pinned nightly
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: nightly-2026-05-26
           components: miri, rust-src
@@ -178,7 +182,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up current stable
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
       - name: Test workspace on current stable

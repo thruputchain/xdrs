@@ -1,30 +1,23 @@
-# Check once per day for dependency advisories that appear between pushes.
-#
-# (This needs no checkout: it talks only to the REST API.)
+# Catch advisories filed against dependencies since we last pushed.
+# Written by habitrail (`habitrail rust policy --fix`).
 name: Rust dependency audit
 
 on:
   schedule:
-    - cron: '45 7 * * *' # Every day at 7:45 UTC
+    - cron: '0 8 * * *' # daily at 08:00 UTC
   workflow_dispatch: {}
 
 permissions:
   contents: read
 
 jobs:
-  scan:
-    name: Check dependency policy
-    permissions:
-      contents: read
-    uses: thruputchain/actions/.github/workflows/rust-dependency-policy.yml@484be875e4e630d26594110bcc0ab6bf42eeaba7
-    with:
-      checks: advisories
-
-  notify:
-    name: Report dependency problem
-    needs: scan
-    if: failure()
+  audit:
+    name: Dependency audit
     permissions:
       contents: read
       issues: write
-    uses: thruputchain/actions/.github/workflows/rust-advisory-issue.yml@484be875e4e630d26594110bcc0ab6bf42eeaba7
+    uses: thruputchain/actions/.github/workflows/rust-audit.yml@334358a82e2460e601b6e2734b7f42dc55dbe482
+    with:
+      manifest-paths: >-
+        rv32-size-test/Cargo.toml
+        xdr-derive/Cargo.toml
