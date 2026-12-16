@@ -136,7 +136,7 @@ fn struct_into_from_type() {
     struct U32(u8);
 
     impl From<U32> for u32 {
-        fn from(n: U32) -> u32 {
+        fn from(n: U32) -> Self {
             n.0.into()
         }
     }
@@ -165,7 +165,7 @@ fn struct_via_type() {
     struct U32(u8);
 
     impl From<U32> for u32 {
-        fn from(n: U32) -> u32 {
+        fn from(n: U32) -> Self {
             n.0.into()
         }
     }
@@ -198,7 +198,7 @@ fn field_into_from_type() {
     }
 
     impl From<U32> for u32 {
-        fn from(n: U32) -> u32 {
+        fn from(n: U32) -> Self {
             n.0
         }
     }
@@ -231,7 +231,7 @@ fn field_via_type() {
     }
 
     impl From<U32> for u32 {
-        fn from(n: U32) -> u32 {
+        fn from(n: U32) -> Self {
             n.0
         }
     }

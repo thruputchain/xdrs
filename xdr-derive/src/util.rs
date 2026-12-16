@@ -190,11 +190,11 @@ pub(crate) fn check_variants(input: &syn::DeriveInput, item: &syn::DataEnum) -> 
 }
 
 pub(crate) fn check_enum_repr(input: &syn::DeriveInput) -> Result<()> {
-    if let Some(repr_attr) = input.attrs.iter().find(|a| {
-        a.path()
-            .get_ident()
-            .is_some_and(|i| &i.to_string() == "repr")
-    }) {
+    if let Some(repr_attr) = input
+        .attrs
+        .iter()
+        .find(|a| a.path().get_ident().is_some_and(|i| i == "repr"))
+    {
         if let Ok(repr_ident) = repr_attr.parse_args::<syn::Ident>() {
             let repr_str = repr_ident.to_string();
             if &repr_str != "i32" {

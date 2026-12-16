@@ -539,8 +539,7 @@ impl Declaration {
                     }
                     TypeJsonRepr::Object(type_obj) => {
                         // Complex type (struct, etc.) - indent and embed it
-                        let indented = type_obj.replace('\n', "\n  ");
-                        indented.clone()
+                        type_obj.replace('\n', "\n  ")
                     }
                 }
             }
