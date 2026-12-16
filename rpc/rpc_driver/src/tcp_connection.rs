@@ -124,17 +124,19 @@ impl ReadHalf {
         self.len - self.pos
     }
 
-    /// Make room for `need` bytes of record in `buf[pos..]`: compact if the
-    /// unconsumed data cannot be extended in place, grow if the whole buffer
-    /// is too small.
+    /// Make room to read more of the `need` bytes of record in `buf[pos..]`:
+    /// compact if the unconsumed data cannot be extended in place, and grow a
+    /// full buffer, at most doubling it. The buffer thus grows with the bytes
+    /// the peer has sent, not with the size its record mark claims.
     fn make_room(&mut self, need: usize) {
         if self.pos > 0 && self.buf.len() - self.len < need.saturating_sub(self.buffered()) {
             self.buf.copy_within(self.pos..self.len, 0);
             self.len -= self.pos;
             self.pos = 0;
         }
-        if need > self.buf.len() {
-            self.buf.resize(need, 0);
+        if self.len == self.buf.len() {
+            let size = need.min((2 * self.buf.len()).max(4096));
+            self.buf.resize(size, 0);
         }
     }
 
@@ -142,8 +144,8 @@ impl ReadHalf {
     /// Compacts the buffer first if necessary to make room, then reads
     /// from the socket until we have enough.
     async fn fill(&mut self, need: usize) -> Result<(), std::io::Error> {
-        self.make_room(need);
         while self.buffered() < need {
+            self.make_room(need);
             let n = self.read_half.read(&mut self.buf[self.len..]).await?;
             if n == 0 {
                 return Err(eof());
@@ -156,8 +158,8 @@ impl ReadHalf {
     /// Like [`fill`](Self::fill) but never waits: returns `Ok(false)` when
     /// the socket has no more data right now.
     fn try_fill(&mut self, need: usize) -> Result<bool, std::io::Error> {
-        self.make_room(need);
         while self.buffered() < need {
+            self.make_room(need);
             let result = self.read_half.try_read(&mut self.buf[self.len..]);
             match result {
                 Ok(0) => return Err(eof()),
@@ -370,6 +372,24 @@ mod tests {
             assert!(read.read_record().await.unwrap().is_none());
             assert_eq!(read.buf.len(), 8);
         }
+    }
+
+    #[tokio::test]
+    async fn receive_buffer_grows_with_the_body_not_the_record_mark() {
+        let (mut read, mut peer) = record_pair(8).await;
+        read.max_message_size = 1 << 30;
+        let payload = vec![7; 100_000];
+        let bytes = record(&payload);
+        peer.write_all(&bytes[..1000]).await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(5), read.read_record())
+                .await
+                .is_err()
+        );
+        assert!(read.buf.len() <= 4096, "{}", read.buf.len());
+        let (written, received) = tokio::join!(peer.write_all(&bytes[1000..]), read.read_record());
+        written.unwrap();
+        assert_eq!(received.unwrap().unwrap(), payload);
     }
 
     #[tokio::test]
