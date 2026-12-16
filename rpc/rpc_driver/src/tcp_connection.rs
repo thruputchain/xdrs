@@ -22,8 +22,8 @@ pub struct WriteHalf {
 #[derive(Debug)]
 pub struct ReadHalf {
     read_half: tokio::net::tcp::OwnedReadHalf,
-    /// Read buffer. Unconsumed data lives in `buf[pos..]`; reads append to
-    /// it in the spare capacity, which is never initialized.
+    /// Read buffer. Unconsumed data lives in `buf[pos..]`; reads append into
+    /// the spare capacity, which is never zero-initialized.
     buf: Vec<u8>,
     /// Start of unconsumed data.
     pos: usize,
@@ -124,8 +124,8 @@ impl ReadHalf {
 
     /// Make room for `need` bytes of record in `buf[pos..]`: compact if the
     /// unconsumed data cannot be extended in place, grow if the whole buffer
-    /// is too small. Growth only reserves capacity, so a record's memory is
-    /// not written, and its pages are not touched, until its bytes arrive.
+    /// is too small. Growth only reserves capacity, so a record's pages are
+    /// not touched until its bytes arrive.
     fn make_room(&mut self, need: usize) {
         let more = need.saturating_sub(self.buffered());
         if self.pos > 0 && self.buf.capacity() - self.buf.len() < more {
@@ -369,17 +369,19 @@ mod tests {
     #[tokio::test]
     async fn record_mark_reserves_but_does_not_fill_the_body() {
         let (mut read, mut peer) = record_pair(8).await;
-        let bytes = record(&[7; 1000]);
-        peer.write_all(&bytes[..14]).await.unwrap();
+        let payload = [7u8; 1000];
+        let bytes = record(&payload);
+        let partial = 14; // the record mark and a few body bytes
+        peer.write_all(&bytes[..partial]).await.unwrap();
         assert!(
             tokio::time::timeout(Duration::from_millis(5), read.read_record())
                 .await
                 .is_err()
         );
-        assert!(read.buf.capacity() >= 1004);
-        assert!(read.buf.len() <= 14);
-        peer.write_all(&bytes[14..]).await.unwrap();
-        assert_eq!(read.read_record().await.unwrap().unwrap(), [7; 1000]);
+        assert!(read.buf.capacity() >= bytes.len());
+        assert!(read.buf.len() <= partial);
+        peer.write_all(&bytes[partial..]).await.unwrap();
+        assert_eq!(read.read_record().await.unwrap().unwrap(), payload);
     }
 
     #[tokio::test]
