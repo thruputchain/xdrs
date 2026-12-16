@@ -14,6 +14,10 @@ pub struct WriteHalf {
     write_half: tokio::net::tcp::OwnedWriteHalf,
 }
 
+/// The least a full read buffer grows to: 64 KiB, the receive chunk size of
+/// hogd's x23 RPC.
+const MIN_GROWN_SIZE: usize = 0x10000;
+
 /// Read half of a TCP connection with record framing.
 ///
 /// Uses an internal read buffer to amortize syscalls: a single `read()`
@@ -126,8 +130,9 @@ impl ReadHalf {
 
     /// Make room to read more of the `need` bytes of record in `buf[pos..]`:
     /// compact if the unconsumed data cannot be extended in place, and grow a
-    /// full buffer, at most doubling it. The buffer thus grows with the bytes
-    /// the peer has sent, not with the size its record mark claims.
+    /// full buffer to at most twice its size or [`MIN_GROWN_SIZE`]. The buffer
+    /// thus grows with the bytes the peer has sent, not with the size its
+    /// record mark claims.
     fn make_room(&mut self, need: usize) {
         if self.pos > 0 && self.buf.len() - self.len < need.saturating_sub(self.buffered()) {
             self.buf.copy_within(self.pos..self.len, 0);
@@ -135,7 +140,7 @@ impl ReadHalf {
             self.pos = 0;
         }
         if self.len == self.buf.len() {
-            let size = need.min((2 * self.buf.len()).max(4096));
+            let size = need.min((2 * self.buf.len()).max(MIN_GROWN_SIZE));
             self.buf.resize(size, 0);
         }
     }
@@ -386,7 +391,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(read.buf.len() <= 4096, "{}", read.buf.len());
+        assert!(read.buf.len() <= MIN_GROWN_SIZE, "{}", read.buf.len());
         let (written, received) = tokio::join!(peer.write_all(&bytes[1000..]), read.read_record());
         written.unwrap();
         assert_eq!(received.unwrap().unwrap(), payload);
@@ -404,7 +409,7 @@ mod tests {
             read.try_read_record().unwrap(),
             TryRecord::WouldBlock
         ));
-        assert!(read.buf.len() <= 4096, "{}", read.buf.len());
+        assert!(read.buf.len() <= MIN_GROWN_SIZE, "{}", read.buf.len());
         let writer = tokio::spawn(async move { peer.write_all(&bytes[1000..]).await });
         loop {
             match read.try_read_record().unwrap() {
