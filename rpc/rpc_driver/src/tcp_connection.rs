@@ -22,12 +22,11 @@ pub struct WriteHalf {
 #[derive(Debug)]
 pub struct ReadHalf {
     read_half: tokio::net::tcp::OwnedReadHalf,
-    /// Read buffer. Data lives in `buf[pos..len]`.
+    /// Read buffer. Unconsumed data lives in `buf[pos..]`; reads append into
+    /// the spare capacity, which is never zero-initialized.
     buf: Vec<u8>,
     /// Start of unconsumed data.
     pos: usize,
-    /// End of valid data.
-    len: usize,
     max_message_size: u32,
 }
 
@@ -105,9 +104,8 @@ impl ReadHalf {
     ) -> Self {
         Self {
             read_half,
-            buf: vec![0u8; read_buffer_size],
+            buf: Vec::with_capacity(read_buffer_size),
             pos: 0,
-            len: 0,
             max_message_size,
         }
     }
@@ -121,21 +119,20 @@ impl ReadHalf {
     /// Number of unconsumed bytes in the read buffer.
     #[inline]
     fn buffered(&self) -> usize {
-        self.len - self.pos
+        self.buf.len() - self.pos
     }
 
     /// Make room for `need` bytes of record in `buf[pos..]`: compact if the
     /// unconsumed data cannot be extended in place, grow if the whole buffer
-    /// is too small.
+    /// is too small. Growth only reserves capacity, so a record's pages are
+    /// not touched until its bytes arrive.
     fn make_room(&mut self, need: usize) {
-        if self.pos > 0 && self.buf.len() - self.len < need.saturating_sub(self.buffered()) {
-            self.buf.copy_within(self.pos..self.len, 0);
-            self.len -= self.pos;
+        let more = need.saturating_sub(self.buffered());
+        if self.pos > 0 && self.buf.capacity() - self.buf.len() < more {
+            self.buf.drain(..self.pos);
             self.pos = 0;
         }
-        if need > self.buf.len() {
-            self.buf.resize(need, 0);
-        }
+        self.buf.reserve(more);
     }
 
     /// Ensure at least `need` bytes are available in `buf[pos..]`.
@@ -144,11 +141,9 @@ impl ReadHalf {
     async fn fill(&mut self, need: usize) -> Result<(), std::io::Error> {
         self.make_room(need);
         while self.buffered() < need {
-            let n = self.read_half.read(&mut self.buf[self.len..]).await?;
-            if n == 0 {
+            if self.read_half.read_buf(&mut self.buf).await? == 0 {
                 return Err(eof());
             }
-            self.len += n;
         }
         Ok(())
     }
@@ -158,10 +153,9 @@ impl ReadHalf {
     fn try_fill(&mut self, need: usize) -> Result<bool, std::io::Error> {
         self.make_room(need);
         while self.buffered() < need {
-            let result = self.read_half.try_read(&mut self.buf[self.len..]);
-            match result {
+            match self.read_half.try_read_buf(&mut self.buf) {
                 Ok(0) => return Err(eof()),
-                Ok(n) => self.len += n,
+                Ok(_) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(false),
                 Err(e) => return Err(e),
             }
@@ -368,8 +362,26 @@ mod tests {
             let (mut read, mut peer) = record_pair(8).await;
             peer.write_all(&header.to_be_bytes()).await.unwrap();
             assert!(read.read_record().await.unwrap().is_none());
-            assert_eq!(read.buf.len(), 8);
+            assert_eq!(read.buf.capacity(), 8);
         }
+    }
+
+    #[tokio::test]
+    async fn record_mark_reserves_but_does_not_fill_the_body() {
+        let (mut read, mut peer) = record_pair(8).await;
+        let payload = [7u8; 1000];
+        let bytes = record(&payload);
+        let partial = 14; // the record mark and a few body bytes
+        peer.write_all(&bytes[..partial]).await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(5), read.read_record())
+                .await
+                .is_err()
+        );
+        assert!(read.buf.capacity() >= bytes.len());
+        assert!(read.buf.len() <= partial);
+        peer.write_all(&bytes[partial..]).await.unwrap();
+        assert_eq!(read.read_record().await.unwrap().unwrap(), payload);
     }
 
     #[tokio::test]
