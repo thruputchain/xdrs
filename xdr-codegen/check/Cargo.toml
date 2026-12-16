@@ -12,6 +12,8 @@ publish = false
 [lints.clippy]
 unnecessary_wraps = "warn"
 unused_result_ok = "warn"
+# The generated code names a variant as the XDR source does (`TRUE`, `LOW`).
+upper_case_acronyms = "allow"
 
 [features]
 default = ["std"]

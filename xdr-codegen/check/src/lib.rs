@@ -47,7 +47,7 @@ impl Ticks {
         Ticks::new(hundreds * 100)
     }
 
-    pub const fn as_hundreds(self) -> u64 {
+    pub const fn into_hundreds(self) -> u64 {
         self.into_inner() / 100
     }
 }
@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn private_inner_newtype_encodes_as_its_wrapped_value() {
         const SOME_TICKS: Ticks = Ticks::from_hundreds(36);
-        assert_eq!(SOME_TICKS.as_hundreds(), 36);
+        assert_eq!(SOME_TICKS.into_hundreds(), 36);
         assert!(Ticks::ZERO < SOME_TICKS);
         let bytes = xdrs::txs::encode(&SOME_TICKS).unwrap();
         assert_eq!(bytes, xdrs::txs::encode(&3_600u64).unwrap());

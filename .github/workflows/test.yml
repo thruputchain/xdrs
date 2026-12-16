@@ -81,8 +81,10 @@ jobs:
         run: cargo check --locked -p thruput-xdr-common --no-default-features --features serde --target thumbv7em-none-eabi
       - name: Check RV32 without std
         run: cargo check --locked -p thruput-xdrs --no-default-features --features derive --target riscv32imac-unknown-none-elf
+      # Every crate and every target, so tests, benches and examples are
+      # held to the lints the libraries are.
       - name: Check clippy
-        run: cargo clippy --locked --all-features -p thruput-xdr-common -p thruput-xdr-repr -p thruput-xdr-derive -p thruput-xdrs
+        run: cargo clippy --locked --workspace --all-features --all-targets
       - name: Check clippy (RPC crates)
         run: >-
           cargo clippy --all-targets --locked

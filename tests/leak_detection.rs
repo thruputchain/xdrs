@@ -17,7 +17,7 @@ mod active_counter {
 
     std::thread_local! {
         /// Tracks the number of active LeakDetector instances
-        static ACTIVE_COUNT: Cell<usize> = Cell::new(0);
+        static ACTIVE_COUNT: Cell<usize> = const { Cell::new(0) };
     }
 
     fn active_increment() {

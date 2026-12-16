@@ -36,10 +36,8 @@ fn primitive_types_json_is_valid() {
         };
         let json = decl.get_type_json();
 
-        let parsed: serde_json::Value = serde_json::from_str(&json).expect(&format!(
-            "JSON output should be valid for {}",
-            expected_name
-        ));
+        let parsed: serde_json::Value = serde_json::from_str(&json)
+            .unwrap_or_else(|err| panic!("JSON output should be valid for {expected_name}: {err}"));
 
         assert_eq!(parsed["type"], expected_name);
     }
@@ -309,10 +307,9 @@ fn valid_identifiers_work() {
         };
         let json = decl.get_type_json();
 
-        let parsed: serde_json::Value = serde_json::from_str(&json).expect(&format!(
-            "JSON should be valid for valid identifier: {:?}",
-            name
-        ));
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap_or_else(|err| {
+            panic!("JSON should be valid for valid identifier {name:?}: {err}")
+        });
 
         assert_eq!(parsed["type"], name);
     }
