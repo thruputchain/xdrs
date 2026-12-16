@@ -58,7 +58,7 @@ fn generated_discrim_type_name(rust_enum_name: &str) -> String {
 }
 
 /// Generate implementations of HasTypeDef (and for datafull enums, HasSpecification)
-pub fn xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
+pub(crate) fn xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let crate_attr = CrateAttr::from_derive_input(input)?;
     let krate = crate_attr
         .krate
@@ -88,7 +88,7 @@ fn from_input(input: &syn::DeriveInput) -> Result<TokenStream> {
     }
 }
 
-fn named_type_reference_methods(ty_name: String) -> TokenStream {
+fn named_type_reference_methods(ty_name: &str) -> TokenStream {
     quote! {
         fn type_ident() -> __xdrs::Ident {
             __xdrs::ident(#ty_name)
@@ -119,7 +119,7 @@ fn from_struct(input: &syn::DeriveInput, item: &syn::DataStruct) -> Result<Token
     // The XDR struct has the same name as the rust type, unless the attrs override that
     let ty_name = xdr_name(&attrs, ty_ident);
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    let type_reference_methods = named_type_reference_methods(ty_name.clone());
+    let type_reference_methods = named_type_reference_methods(&ty_name);
     let declare_fields = if item.fields.is_empty() {
         vec![quote! { __xdrs::declare_void() }]
     } else {
@@ -170,7 +170,7 @@ fn from_enum_fieldless(
     let ty_ident = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let ty_name = xdr_name(attrs, ty_ident);
-    let type_reference_methods = named_type_reference_methods(ty_name.clone());
+    let type_reference_methods = named_type_reference_methods(&ty_name);
 
     let enum_typedef = enum_typedef(input, item, attrs)?;
 
@@ -194,7 +194,7 @@ fn from_enum_with_fields(
     let ty_ident = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let ty_name = xdr_name(attrs, ty_ident);
-    let type_reference_methods = named_type_reference_methods(ty_name.clone());
+    let type_reference_methods = named_type_reference_methods(&ty_name);
 
     let mut impls = vec![];
 
@@ -403,8 +403,7 @@ fn variant_fields_decl(variant: &syn::Variant) -> Result<TokenStream> {
                 let field_name = attrs.name.unwrap_or_else(|| {
                     field.ident
                         .as_ref()
-                        .map(|i| i.unraw().to_string())
-                        .unwrap_or("inner".to_string())
+                        .map_or("inner".to_string(), |i| i.unraw().to_string())
                 });
                 Ok(quote! { <#field_ty as __xdrs::Declare>::declare(__xdrs::ident(#field_name)) })
             }).collect::<Result<Vec<_>>>()?;
@@ -456,8 +455,7 @@ fn default_variant_payload_decl(variant: &syn::Variant) -> Result<TokenStream> {
                     let field_name = attrs.name.unwrap_or_else(|| {
                         field.ident
                             .as_ref()
-                            .map(|i| i.unraw().to_string())
-                            .unwrap_or("inner".to_string())
+                            .map_or("inner".to_string(), |i| i.unraw().to_string())
                     });
                     Ok(quote! { <#field_ty as __xdrs::Declare>::declare(__xdrs::ident(#field_name)) })
                 })

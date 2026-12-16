@@ -1,0 +1,6 @@
+# Lint exported items as strictly as private ones. By default the lints whose
+# fix changes a public signature or name pass over `pub` items: a needless
+# `Result` on a `pub fn` (`unnecessary_wraps`), `&self` on a small `Copy` type
+# (`trivially_copy_pass_by_ref`), an `as_` method that consumes its receiver
+# (`wrong_self_convention`).
+avoid-breaking-exported-api = false

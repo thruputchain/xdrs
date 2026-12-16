@@ -90,11 +90,15 @@ impl ProgVers {
     }
 
     /// Returns the program number.
+    // `&self` is the published signature of this boundary crate.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
     pub fn prog(&self) -> u32 {
         self.prog
     }
 
     /// Returns the version number.
+    // `&self` is the published signature of this boundary crate.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
     pub fn vers(&self) -> u32 {
         self.vers
     }

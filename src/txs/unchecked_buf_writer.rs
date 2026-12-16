@@ -24,6 +24,7 @@ type Mu8 = MaybeUninit<u8>;
 ///
 /// Buffer overflow is caught by `debug_assert!` in debug builds; in release
 /// builds it is undefined behavior.
+#[derive(Debug)]
 pub struct UncheckedBufWriter<'a> {
     buf: &'a mut [Mu8],
     written: usize,

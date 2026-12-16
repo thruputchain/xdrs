@@ -191,7 +191,7 @@ mod cxs {
         #[cfg_attr(not(feature = "permissive"), allow(dead_code))]
         fn expect_decode_ok<T>(bytes: &[u8], expected: T, type_name: &str)
         where
-            T: for<'r> xdrs::ReadXDR<'r> + std::fmt::Debug + PartialEq,
+            T: for<'r> xdrs::ReadXDR<'r> + std::fmt::Debug + PartialEq + Copy,
         {
             let result: Result<T, _> = cxs::decode(bytes);
             match result {

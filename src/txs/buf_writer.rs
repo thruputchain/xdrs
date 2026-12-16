@@ -14,6 +14,7 @@ use alloc::{vec, vec::Vec};
 /// Serialization) format. It writes data to an internal `Vec<u8>` buffer that
 /// grows as needed.
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+#[derive(Debug)]
 pub struct BufWriter(Vec<u8>);
 
 impl BufWriter {

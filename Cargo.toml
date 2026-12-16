@@ -54,8 +54,8 @@ thruput-rpc-api = { path = "rpc/rpc_api", version = "0.4.0" }
 pretty_assertions = "1.4.1"
 heapless = "0.9.4"
 
-# Workspace lints are the RPC crates' policy (rpc/*). The xdrs crates set
-# their own `[lints]` tables and don't inherit these.
+# The lints of every crate in the workspace: each takes them with
+# `[lints] workspace = true`.
 [workspace.lints.rust]
 # Safety
 unsafe_op_in_unsafe_fn = "warn"
@@ -66,6 +66,13 @@ unreachable_pub = "warn"
 elided_lifetimes_in_paths = "warn"
 
 [workspace.lints.clippy]
+# The clippy lints the org's Rust repositories share: keep these lines the
+# same as theirs.
+# A function that only ever returns `Ok` or `Some` has no use for the wrapper.
+unnecessary_wraps = "warn"
+# `fallible().ok();` drops the error without a trace.
+unused_result_ok = "warn"
+
 # Correctness & clarity (pedantic subset — useful without being noisy)
 cloned_instead_of_copied = "warn"
 explicit_iter_loop = "warn"
@@ -79,10 +86,6 @@ unnested_or_patterns = "warn"
 
 # Performance
 trivially_copy_pass_by_ref = "warn"
-unnecessary_wraps = "warn"
-
-# Nursery (stable enough to be useful)
-redundant_pub_crate = "warn"
 
 # Suppress noise from generated code (rpc_msg.rs)
 upper_case_acronyms = "allow"
@@ -166,8 +169,8 @@ heapless = ["dep:heapless", "xdr-repr?/heapless"] # serialization and schema sup
 # Enable optional features of related dependencies
 ns = ["repr", "xdr-repr/ns"]
 
-[lints.rust]
-unsafe_code = "allow"
+[lints]
+workspace = true
 
 [package.metadata.docs.rs]
 all-features = true

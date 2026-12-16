@@ -25,7 +25,7 @@ fn switch_decl(ty: TypeSpec) -> Declaration {
 pub mod unsigned {
     use super::*;
 
-    #[derive(XDR, ReadXDR, WriteXDR)]
+    #[derive(Debug, XDR, ReadXDR, WriteXDR)]
     #[xdr(discriminant = "u32")]
     #[repr(i32)]
     pub enum Unsigned {
@@ -83,7 +83,7 @@ pub mod unsigned {
 pub mod only_default {
     use super::*;
 
-    #[derive(XDR, ReadXDR, WriteXDR)]
+    #[derive(Debug, XDR, ReadXDR, WriteXDR)]
     #[xdr(discriminant = "u32")]
     #[repr(i32)]
     pub enum OnlyDefault {
@@ -106,7 +106,7 @@ pub mod only_default {
 pub mod signed {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(discriminant = "i32", discrim_var = "k")]
     #[repr(i32)]
     pub enum Signed {
@@ -149,7 +149,7 @@ pub mod signed {
     }
 
     // Implicit discriminants are the variants' indices, as for the encoders.
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(discriminant = "i32")]
     #[repr(i32)]
     pub enum Implicit {
@@ -173,7 +173,7 @@ pub mod signed {
 pub mod boolean {
     use super::*;
 
-    #[derive(XDR, ReadXDR, WriteXDR)]
+    #[derive(Debug, XDR, ReadXDR, WriteXDR)]
     #[xdr(discriminant = "bool")]
     #[repr(i32)]
     pub enum Both {
@@ -207,7 +207,7 @@ pub mod boolean {
     }
 
     // `case TRUE: ...; default: ...`, where the default means FALSE.
-    #[derive(XDR, ReadXDR, WriteXDR)]
+    #[derive(Debug, XDR, ReadXDR, WriteXDR)]
     #[xdr(discriminant = "bool")]
     #[repr(i32)]
     pub enum WithDefault {
@@ -242,7 +242,7 @@ pub mod boolean {
     }
 
     // A bool tag other than 0 or 1 has no label.
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(discriminant = "bool")]
     #[repr(i32)]
     pub enum BadTag {
@@ -262,7 +262,7 @@ pub mod enum_switch {
     // The members' XDR names differ from the Rust variant names, and from
     // the union's variant names: the labels come from the enum's own
     // definition.
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(name = "Color")]
     #[repr(i32)]
     pub enum Colour {
@@ -274,7 +274,7 @@ pub mod enum_switch {
         Blue = -2,
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(discriminant = "Colour")]
     #[repr(i32)]
     pub enum Paint {
@@ -315,7 +315,7 @@ pub mod enum_switch {
     }
 
     // A tag that is not a member's value has no label.
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(discriminant = "Colour")]
     #[repr(i32)]
     pub enum Stray {
@@ -329,12 +329,12 @@ pub mod enum_switch {
     }
 
     // A switch type that is not an enum has no labels.
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct NotAnEnum {
         pub x: i32,
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(discriminant = "NotAnEnum")]
     #[repr(i32)]
     pub enum OnStruct {
@@ -354,10 +354,10 @@ pub mod alias {
     pub type Index = u32;
 
     mod elsewhere {
-        pub type Flag = bool;
+        pub(crate) type Flag = bool;
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(discriminant = "Index")]
     #[repr(i32)]
     pub enum ByIndex {
@@ -389,7 +389,7 @@ pub mod alias {
             "};"
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(discriminant = "elsewhere::Flag")]
     #[repr(i32)]
     pub enum ByFlag {
@@ -412,7 +412,7 @@ pub mod alias {
 pub mod fieldless {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(discriminant = "u32")]
     #[repr(i32)]
     pub enum Voids {
@@ -439,7 +439,7 @@ pub mod fieldless {
 pub mod unannotated {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum Plain {
         Small(i32) = 32,

@@ -15,7 +15,7 @@ use core::mem::MaybeUninit as MU;
 /// (This implementation fills in for `core::mem::array_assume_init` in
 /// the unstable feature `maybe_uninit_array_assume_init`.)
 #[inline(always)]
-pub const unsafe fn array_assume_init<T, const N: usize>(array: [MU<T>; N]) -> [T; N] {
+pub(crate) const unsafe fn array_assume_init<T, const N: usize>(array: [MU<T>; N]) -> [T; N] {
     // SAFETY:
     // * The caller guarantees that all elements of the array are initialized
     // * `MaybeUninit<T>` and T are guaranteed to have the same layout
@@ -39,6 +39,9 @@ pub const unsafe fn array_assume_init<T, const N: usize>(array: [MU<T>; N]) -> [
     //     core::ptr::read(&array as *const _ as *const [T; N])
     // }
 
-    // And this is approximately the same thing:
+    // And this is approximately the same thing. The array is taken by value
+    // and given up here, so that a caller cannot assume it initialized twice:
+    // its elements belong to the array returned.
+    let array = core::mem::ManuallyDrop::new(array);
     unsafe { core::mem::transmute_copy(&array) }
 }

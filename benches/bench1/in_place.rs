@@ -15,28 +15,28 @@ use xdrs::{ReadXDROwned, VecM, WriteXDR, cxs, txs};
 
 /// 16 bytes.
 #[derive(Debug, Clone, PartialEq, Eq, xdrs::WriteXDR, xdrs::ReadXDR)]
-pub struct Small {
+pub(crate) struct Small {
     pub id: u64,
     pub amount: i32,
 }
 
 /// 256 bytes.
 #[derive(Debug, Clone, PartialEq, Eq, xdrs::WriteXDR, xdrs::ReadXDR)]
-pub struct Mid {
+pub(crate) struct Mid {
     pub id: u64,
     pub data: [u64; 31],
 }
 
 /// 4 KiB.
 #[derive(Debug, Clone, PartialEq, Eq, xdrs::WriteXDR, xdrs::ReadXDR)]
-pub struct Big4K {
+pub(crate) struct Big4K {
     pub head: Mid,
     pub data: [u64; 480],
 }
 
 /// 64 KiB.
 #[derive(Debug, Clone, PartialEq, Eq, xdrs::WriteXDR, xdrs::ReadXDR)]
-pub struct Big64K {
+pub(crate) struct Big64K {
     pub head: Big4K,
     pub data: [u64; 7680],
 }
@@ -123,7 +123,7 @@ where
     group.finish();
 }
 
-pub fn bench_in_place_pointers(c: &mut Criterion) {
+pub(crate) fn bench_in_place_pointers(c: &mut Criterion) {
     bench_pointers(c, "Small16B", &small());
     bench_pointers(c, "Mid256B", &mid());
     bench_pointers(c, "Big4K", &big4k());
@@ -134,7 +134,7 @@ pub fn bench_in_place_pointers(c: &mut Criterion) {
     bench_pointers(c, "OptionNone64K", &OptionField { data: None });
 }
 
-pub fn bench_in_place_vecm(c: &mut Criterion) {
+pub(crate) fn bench_in_place_vecm(c: &mut Criterion) {
     let mut group = c.benchmark_group("InPlace/Vec");
     const LEN: usize = 1024;
 

@@ -123,6 +123,6 @@ fn custom_borrowed_field_into_shorter_lifetime_slot() {
     let value = unsafe { slot.assume_init() };
     assert_eq!(value.custom.0, b"abc");
     assert_eq!(value.custom.0.as_ptr(), buf[4..].as_ptr());
-    let boxed: Box<WithCustomBorrow> = txs::decode(&buf).unwrap();
+    let boxed: Box<WithCustomBorrow<'_>> = txs::decode(&buf).unwrap();
     assert_eq!(*boxed, value);
 }

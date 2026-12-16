@@ -621,6 +621,7 @@
 //! [RFC-5531]: https://datatracker.ietf.org/doc/html/rfc5531
 
 #![no_std]
+#![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 

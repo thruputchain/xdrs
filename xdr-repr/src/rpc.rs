@@ -47,11 +47,13 @@ impl Id {
 ///
 /// RFC 4506 unsigned integers are 32-bit, so RPC program, version,
 /// and procedure numbers are bounded to `u32`.
+#[derive(Debug)]
 pub struct Constant(pub u32);
 
 /// An RPC program definition.
 ///
 /// Programs contain one or more versions, each with their own procedures.
+#[derive(Debug)]
 pub struct Program {
     /// The program identifier.
     pub id: Id,
@@ -64,6 +66,7 @@ pub struct Program {
 /// A version of an RPC program.
 ///
 /// Versions contain a set of procedures that can be called.
+#[derive(Debug)]
 pub struct Version {
     /// The version identifier.
     pub id: Id,
@@ -77,6 +80,7 @@ pub struct Version {
 ///
 /// Procedures define the signature of an RPC call, including
 /// the return type and argument types.
+#[derive(Debug)]
 pub struct Procedure {
     /// The procedure identifier.
     pub id: Id,
@@ -89,6 +93,7 @@ pub struct Procedure {
 }
 
 /// An argument to an RPC procedure.
+#[derive(Debug)]
 pub struct Arg {
     /// The type specification of the argument.
     pub ty: TypeSpec,

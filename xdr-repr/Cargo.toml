@@ -21,8 +21,8 @@ doctest = true
 xdr-common = { workspace = true }
 heapless = { workspace = true, optional = true }
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true
 
 [package.metadata.docs.rs]
 all-features = true

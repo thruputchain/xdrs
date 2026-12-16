@@ -4,7 +4,7 @@ use xdr_common::BytesM;
 use xdr_repr::*;
 use xdrs::*;
 
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct Wrapper {
     pub choice: Result<bool, u32>,
 }
@@ -23,7 +23,7 @@ check_format! { derive_struct_with_result_field
         "};"
 }
 
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct ResultBytesUnit {
     pub payload: Result<BytesM<4>, ()>,
 }
@@ -42,7 +42,7 @@ check_format! { result_bytesm_unit_err
         "};"
 }
 
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct ResultBytesPhantom {
     pub payload: Result<BytesM<4>, PhantomData<u32>>,
 }

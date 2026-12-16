@@ -20,6 +20,7 @@ type Mu8 = MaybeUninit<u8>;
 /// The buffer must be large enough to hold all the data being written, or
 /// [`WriteError::SpaceExhausted`] will be returned.
 ///
+#[derive(Debug)]
 pub struct IntoBufWriter<'a> {
     buf: &'a mut [Mu8],
     written: usize,

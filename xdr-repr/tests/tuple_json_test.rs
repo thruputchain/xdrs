@@ -307,7 +307,7 @@ fn tuple_in_declaration_xdr() {
     let decl = <(i32, u32, bool)>::declare(ident("my_tuple"));
 
     // The declaration should have an embedded struct
-    let decl_str = format!("{}", decl);
+    let decl_str = format!("{decl}");
 
     // Should show the embedded struct inline
     assert!(decl_str.contains("struct"));
@@ -320,7 +320,7 @@ fn tuple_in_declaration_xdr() {
 fn nested_tuple_in_declaration_xdr() {
     // Test nested tuple in declaration XDR output
     let decl = <(i32, (u32, bool))>::declare(ident("nested"));
-    let decl_str = format!("{}", decl);
+    let decl_str = format!("{decl}");
 
     // Should show nested struct definitions
     assert!(decl_str.contains("struct"));

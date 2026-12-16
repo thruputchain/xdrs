@@ -4,7 +4,7 @@ use xdrs::*;
 // Tests for JSON spec generation with derived types
 
 // Test struct with derived XDR
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct SimpleStruct {
     _id: u32,
     _count: i32,
@@ -51,7 +51,7 @@ fn derived_struct_fields_json() {
 }
 
 // Test enum with empty tuple variants (maps to void in union)
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 #[repr(i32)]
 pub enum StatusEnum {
     Active { _session_id: u32 } = 1,
@@ -63,7 +63,7 @@ pub enum StatusEnum {
 // TODO(geoff): Add tests for the union json if/when we implement that.
 
 // Test a more complex struct with arrays and optionals
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct ComplexStruct {
     _values: [u32; 10],
     _optional_id: Option<u64>,
@@ -111,7 +111,7 @@ fn derived_complex_struct_json() {
 }
 
 // Test nested enum with multiple tuple variants
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 #[repr(i32)]
 pub enum MultiTupleEnum {
     First() = 1,
@@ -183,7 +183,7 @@ fn derived_struct_as_typespec_json() {
 fn derived_struct_xdr_def() {
     // Test XDR spec format output for derived struct
     let def = SimpleStruct::def();
-    let def_str = format!("{}", def);
+    let def_str = format!("{def}");
 
     assert_eq!(
         def_str,
@@ -199,7 +199,7 @@ fn derived_struct_xdr_def() {
 fn derived_enum_xdr_spec() {
     // Test XDR spec format for enum with empty tuple variants
     let spec = StatusEnum::spec();
-    let spec_str = format!("{}", spec);
+    let spec_str = format!("{spec}");
 
     // Should contain the enum type definition
     assert!(spec_str.contains("enum StatusEnumType"));
@@ -218,7 +218,7 @@ fn derived_enum_xdr_spec() {
 #[test]
 fn derived_complex_struct_xdr_def() {
     let def = ComplexStruct::def();
-    let def_str = format!("{}", def);
+    let def_str = format!("{def}");
 
     assert_eq!(
         def_str,

@@ -18,10 +18,8 @@ categories.workspace = true
 [lib]
 name = "xdr_codegen"
 
-[lints.rust]
-unsafe_code = "forbid"
-missing_docs = "warn"
-missing_debug_implementations = "warn"
+[lints]
+workspace = true
 
 [dependencies]
 prettyplease = "0.3.0"

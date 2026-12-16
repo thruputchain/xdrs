@@ -1,7 +1,7 @@
 use xdr_repr::*;
 use xdrs::*;
 
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct Leaf {
     pub code: u32,
 }
@@ -9,7 +9,7 @@ pub struct Leaf {
 pub mod shared_ref_named {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct BorrowedLeaf<'a> {
         pub inner: &'a Leaf,
     }
@@ -26,7 +26,7 @@ pub mod shared_ref_named {
 pub mod mut_ref_named {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct MutLeaf<'a> {
         pub inner: &'a mut Leaf,
     }
@@ -43,7 +43,7 @@ pub mod mut_ref_named {
 pub mod shared_ref_primitives {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct Prims<'a> {
         pub a: &'a u32,
         pub b: &'a i32,
@@ -72,7 +72,7 @@ pub mod shared_ref_primitives {
 pub mod mut_ref_primitives {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct MutPrims<'a> {
         pub a: &'a mut u32,
         pub b: &'a mut i32,
@@ -93,7 +93,7 @@ pub mod mut_ref_primitives {
 pub mod shared_ref_wrappers {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct SharedWrappers<'a> {
         pub blob: &'a BytesM<8>,
         pub text: &'a StringM<8>,
@@ -114,7 +114,7 @@ pub mod shared_ref_wrappers {
 pub mod mut_ref_wrappers {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct MutWrappers<'a> {
         pub blob: &'a mut BytesM<8>,
         pub text: &'a mut StringM<8>,
@@ -135,7 +135,7 @@ pub mod mut_ref_wrappers {
 pub mod shared_ref_alloc {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct SharedAlloc<'a> {
         pub bytes: &'a Vec<u8>,
         pub items: &'a Vec<u32>,
@@ -156,7 +156,7 @@ pub mod shared_ref_alloc {
 pub mod mut_ref_alloc {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct MutAlloc<'a> {
         pub bytes: &'a mut Vec<u8>,
         pub items: &'a mut Vec<u32>,
@@ -177,7 +177,7 @@ pub mod mut_ref_alloc {
 pub mod ref_slices {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct SliceRefs<'a> {
         pub data: &'a [u32],
         pub name: &'a str,
@@ -196,7 +196,7 @@ pub mod ref_slices {
 pub mod mut_ref_slices {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct MutSliceRefs<'a> {
         pub data: &'a mut [u32],
         pub bytes: &'a mut [u8],

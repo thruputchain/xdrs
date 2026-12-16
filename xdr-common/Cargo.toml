@@ -23,6 +23,9 @@ alloc = ["escape-bytes/alloc"]
 serde = ["alloc", "dep:serde"]
 schemars = ["alloc", "dep:schemars"]
 
+[lints]
+workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

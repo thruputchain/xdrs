@@ -56,7 +56,7 @@ RUSTDOCFLAGS="--cfg docsrs" \
 cargo test --locked --doc -p thruput-xdr-repr --features "ns"
 cargo test --locked --doc --features "alloc,derive,repr,ns"
 
-cargo clippy --locked --workspace --all-features
+cargo clippy --locked --workspace --all-features --all-targets
 
 # RPC crates (rpc/) deny clippy warnings outright
 cargo clippy --all-targets --locked \

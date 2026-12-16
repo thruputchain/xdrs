@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use crate::cfg::*;
-pub use crate::error::*;
+pub(crate) use crate::error::*;
 
 use core::fmt;
 use core::marker::PhantomData;
@@ -145,11 +145,11 @@ impl<const MAX: u32> core::str::FromStr for StringM<MAX> {
 #[cfg_attr(docsrs, doc(cfg(feature = "schemars")))]
 impl<const MAX: u32> schemars::JsonSchema for StringM<MAX> {
     fn schema_name() -> alloc::borrow::Cow<'static, str> {
-        alloc::format!("StringM<{}>", MAX).into()
+        alloc::format!("StringM<{MAX}>").into()
     }
 
     fn schema_id() -> alloc::borrow::Cow<'static, str> {
-        alloc::format!("xdr_common::StringM<{}>", MAX).into()
+        alloc::format!("xdr_common::StringM<{MAX}>").into()
     }
 
     fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {

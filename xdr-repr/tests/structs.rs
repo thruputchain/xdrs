@@ -1,5 +1,6 @@
 use xdr_repr::*;
 
+#[derive(Debug)]
 pub struct Boo {
     pub boonum: u32,
 }
@@ -10,6 +11,7 @@ impl HasTypeDef for Boo {
     }
 }
 
+#[derive(Debug)]
 pub struct Foo {
     pub num: u32,
     pub bytes: [u8; 3],
@@ -34,6 +36,7 @@ impl HasTypeDef for Foo {
     }
 }
 
+#[derive(Debug)]
 pub struct Garbage {
     pub weight: u32,
 }
@@ -84,6 +87,7 @@ check_format! { specification_format
         ""
 }
 
+#[derive(Debug)]
 pub struct IntTypes {
     pub signed_short: i32,
     pub unsigned_short: u32,
@@ -120,6 +124,7 @@ pub mod test_common {
     use super::*;
     use xdr_common::*;
 
+    #[derive(Debug)]
     pub struct Varry<'a> {
         pub stuff: BytesM<100>,
         pub slice: &'a [u8],
@@ -146,6 +151,7 @@ pub mod test_common {
         "};"
     }
 
+    #[derive(Debug)]
     pub struct VecTest {
         pub foo_vec: Vec<u8>,
     }
@@ -164,6 +170,7 @@ pub mod test_common {
         "};"
     }
 
+    #[derive(Debug)]
     pub struct StringTest {
         pub name: StringM<10>,
     }

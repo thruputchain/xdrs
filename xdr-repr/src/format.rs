@@ -44,7 +44,7 @@ pub(crate) struct Formatter {
 }
 
 impl Formatter {
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             depth: 0,
             output: String::new(),
@@ -52,7 +52,7 @@ impl Formatter {
     }
 
     fn write_str<S: AsRef<str>>(&mut self, s: S) {
-        self.output.push_str(s.as_ref())
+        self.output.push_str(s.as_ref());
     }
 
     #[allow(dead_code)]

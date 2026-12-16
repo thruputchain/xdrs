@@ -356,8 +356,7 @@ pub fn validate_xdr_identifier(s: &str) {
         && first != '_'
     {
         panic!(
-            "Invalid XDR identifier '{}': must start with a letter (a-z, A-Z) or underscore (_), found '{}'",
-            s, first
+            "Invalid XDR identifier '{s}': must start with a letter (a-z, A-Z) or underscore (_), found '{first}'"
         );
     }
 
@@ -405,7 +404,7 @@ fn value_json(value: &Value) -> String {
     }
 }
 
-fn named_element_json(name: Option<&Ident>, element_json: String) -> String {
+fn named_element_json(name: Option<&Ident>, element_json: &str) -> String {
     use alloc::format;
 
     let name_json = match name {
@@ -420,10 +419,7 @@ fn named_element_json(name: Option<&Ident>, element_json: String) -> String {
             element_json.replace('\n', "\n  ")
         )
     } else {
-        format!(
-            "{{ \"name\": {}, \"element_type\": {} }}",
-            name_json, element_json
-        )
+        format!("{{ \"name\": {name_json}, \"element_type\": {element_json} }}")
     }
 }
 
@@ -433,7 +429,7 @@ fn union_json(body: &UnionBody) -> String {
 
     let discriminant_json = named_element_json(
         body.discriminant_decl.name(),
-        body.discriminant_decl.get_type_json(),
+        &body.discriminant_decl.get_type_json(),
     )
     .replace('\n', "\n  ");
 
@@ -460,17 +456,16 @@ fn union_json(body: &UnionBody) -> String {
         };
 
         result.push_str(&format!(
-            "    {{\n      \"values\": [{}],\n      \"element_type\": {}\n    }}",
-            values, element_json
+            "    {{\n      \"values\": [{values}],\n      \"element_type\": {element_json}\n    }}"
         ));
     }
 
     result.push_str("\n  ]");
 
     if let Some(default_decl) = &body.default_decl {
-        let default_json = named_element_json(default_decl.name(), default_decl.get_type_json())
+        let default_json = named_element_json(default_decl.name(), &default_decl.get_type_json())
             .replace('\n', "\n  ");
-        result.push_str(&format!(",\n  \"default\": {}", default_json));
+        result.push_str(&format!(",\n  \"default\": {default_json}"));
     }
 
     result.push_str("\n}");
@@ -540,12 +535,11 @@ impl Declaration {
                 match ty.get_type_json_repr() {
                     TypeJsonRepr::Name(type_name) => {
                         // Simple type name - quote it (already validated in get_type_json_repr)
-                        format!("{{ \"type\": \"{}\" }}", type_name)
+                        format!("{{ \"type\": \"{type_name}\" }}")
                     }
                     TypeJsonRepr::Object(type_obj) => {
                         // Complex type (struct, etc.) - indent and embed it
-                        let indented = type_obj.replace('\n', "\n  ");
-                        indented.to_string()
+                        type_obj.replace('\n', "\n  ")
                     }
                 }
             }
@@ -578,16 +572,14 @@ impl Declaration {
                     TypeJsonRepr::Name(type_name) => {
                         // Simple type name - quote it (already validated in get_type_json_repr)
                         format!(
-                            "{{ \"type\": \"fixed array\", \"element_type\": {{ \"type\": \"{}\" }}, \"len\": {} }}",
-                            type_name, len_json
+                            "{{ \"type\": \"fixed array\", \"element_type\": {{ \"type\": \"{type_name}\" }}, \"len\": {len_json} }}"
                         )
                     }
                     TypeJsonRepr::Object(type_obj) => {
                         // Complex type (struct, etc.) - indent and embed it
                         let indented = type_obj.replace('\n', "\n  ");
                         format!(
-                            "{{\n  \"type\": \"fixed array\",\n  \"element_type\": {},\n  \"len\": {}\n}}",
-                            indented, len_json
+                            "{{\n  \"type\": \"fixed array\",\n  \"element_type\": {indented},\n  \"len\": {len_json}\n}}"
                         )
                     }
                 }
@@ -603,16 +595,14 @@ impl Declaration {
                     TypeJsonRepr::Name(type_name) => {
                         // Simple type name - quote it (already validated in get_type_json_repr)
                         format!(
-                            "{{ \"type\": \"variable array\", \"element_type\": {{ \"type\": \"{}\" }}, \"max\": {} }}",
-                            type_name, max_json
+                            "{{ \"type\": \"variable array\", \"element_type\": {{ \"type\": \"{type_name}\" }}, \"max\": {max_json} }}"
                         )
                     }
                     TypeJsonRepr::Object(type_obj) => {
                         // Complex type (struct, etc.) - indent and embed it
                         let indented = type_obj.replace('\n', "\n  ");
                         format!(
-                            "{{\n  \"type\": \"variable array\",\n  \"element_type\": {},\n  \"max\": {}\n}}",
-                            indented, max_json
+                            "{{\n  \"type\": \"variable array\",\n  \"element_type\": {indented},\n  \"max\": {max_json}\n}}"
                         )
                     }
                 }
@@ -622,17 +612,13 @@ impl Declaration {
                     TypeJsonRepr::Name(type_name) => {
                         // Simple type name - quote it (already validated in get_type_json_repr)
                         format!(
-                            "{{ \"type\": \"optional\", \"element_type\": {{ \"type\": \"{}\" }} }}",
-                            type_name
+                            "{{ \"type\": \"optional\", \"element_type\": {{ \"type\": \"{type_name}\" }} }}"
                         )
                     }
                     TypeJsonRepr::Object(type_obj) => {
                         // Complex type (struct, etc.) - indent and embed it
                         let indented = type_obj.replace('\n', "\n  ");
-                        format!(
-                            "{{\n  \"type\": \"optional\",\n  \"element_type\": {}\n}}",
-                            indented
-                        )
+                        format!("{{\n  \"type\": \"optional\",\n  \"element_type\": {indented}\n}}")
                     }
                 }
             }

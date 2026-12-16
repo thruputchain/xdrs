@@ -22,6 +22,7 @@ pub(crate) trait Put {
     fn put_bytes(&mut self, bytes: &[u8]) -> WriteResult<()>;
 }
 
+#[derive(Debug)]
 pub struct CXS;
 
 impl<P> Writer<CXS> for P

@@ -6,7 +6,7 @@ use syn::spanned::Spanned;
 use syn::{Error, Result};
 
 // Produce an error result referencing a particular code span
-pub fn err<T, S, M>(item: &S, msg: M) -> Result<T>
+pub(crate) fn err<T, S, M>(item: &S, msg: M) -> Result<T>
 where
     S: Spanned,
     M: AsRef<str>,
@@ -15,7 +15,7 @@ where
 }
 
 // Produce an error result referencing a particular code span
-pub fn error<S, M>(item: &S, msg: M) -> Error
+pub(crate) fn error<S, M>(item: &S, msg: M) -> Error
 where
     S: Spanned,
     M: AsRef<str>,
@@ -24,7 +24,7 @@ where
 }
 
 #[allow(dead_code)]
-pub fn err_tok<S, M>(item: &S, msg: M) -> TokenStream
+pub(crate) fn err_tok<S, M>(item: &S, msg: M) -> TokenStream
 where
     S: Spanned,
     M: AsRef<str>,
@@ -32,13 +32,13 @@ where
     syn::Error::new(item.span(), msg.as_ref()).into_compile_error()
 }
 
-pub enum FieldAccess<'a> {
+pub(crate) enum FieldAccess<'a> {
     Ident(&'a syn::Ident),
     Index(usize),
 }
 
 impl<'a> FieldAccess<'a> {
-    pub fn new(index: usize, field: &'a syn::Field) -> Self {
+    pub(crate) fn new(index: usize, field: &'a syn::Field) -> Self {
         if let Some(id) = field.ident.as_ref() {
             FieldAccess::Ident(id)
         } else {
@@ -53,13 +53,13 @@ impl<'a> quote::ToTokens for FieldAccess<'a> {
             FieldAccess::Ident(id) => id.to_tokens(tokens),
             FieldAccess::Index(ix) => {
                 let ix = syn::Index::from(ix);
-                tokens.extend(quote! { #ix })
+                tokens.extend(quote! { #ix });
             }
         }
     }
 }
 
-pub fn token_reduce<T, I, F>(i: I, mut f: F) -> TokenStream
+pub(crate) fn token_reduce<T, I, F>(i: I, mut f: F) -> TokenStream
 where
     I: IntoIterator<Item = T>,
     F: FnMut(usize, T) -> TokenStream,
@@ -67,11 +67,11 @@ where
     TokenStream::from_iter(i.into_iter().enumerate().map(|(i, x)| f(i, x)))
 }
 
-pub fn tmp_binding(index: usize) -> syn::Ident {
+pub(crate) fn tmp_binding(index: usize) -> syn::Ident {
     quote::format_ident!("_self_{}", index)
 }
 
-pub fn option_tok(opt: Option<TokenStream>) -> TokenStream {
+pub(crate) fn option_tok(opt: Option<TokenStream>) -> TokenStream {
     if let Some(val) = opt {
         quote! { Some(#val) }
     } else {
@@ -79,7 +79,7 @@ pub fn option_tok(opt: Option<TokenStream>) -> TokenStream {
     }
 }
 
-pub fn modify_for_reader_impl(mut generics: syn::Generics) -> syn::Generics {
+pub(crate) fn modify_for_reader_impl(mut generics: syn::Generics) -> syn::Generics {
     // `ReadXDR` derive reserves this reader lifetime name in its public docs.
     //
     // The reader lifetime `'_r` is constrained to outlive every lifetime
@@ -99,7 +99,7 @@ pub fn modify_for_reader_impl(mut generics: syn::Generics) -> syn::Generics {
 
     let mut lifetime_param: syn::LifetimeParam = syn::parse_quote! { '_r };
     for lt in ty_lifetimes {
-        lifetime_param.bounds.push(lt.clone())
+        lifetime_param.bounds.push(lt.clone());
     }
 
     generics
@@ -109,7 +109,7 @@ pub fn modify_for_reader_impl(mut generics: syn::Generics) -> syn::Generics {
     generics
 }
 
-pub fn variant_is_fieldless(v: &syn::Variant) -> bool {
+pub(crate) fn variant_is_fieldless(v: &syn::Variant) -> bool {
     v.fields.is_empty()
 }
 
@@ -128,21 +128,21 @@ pub fn variant_is_fieldless(v: &syn::Variant) -> bool {
 /// variant `Default(d, ..)` is encoded where `d` matches a concrete arm,
 /// the reader will decode it as that concrete variant — not as `Default`.
 /// Callers are responsible for avoiding this overlap.
-pub fn variant_is_default(v: &syn::Variant) -> bool {
+pub(crate) fn variant_is_default(v: &syn::Variant) -> bool {
     let attrs = VariantAttrs::from_variant(v).unwrap();
 
     attrs.default_variant
 }
 
-pub fn enum_is_fieldless(e: &syn::DataEnum) -> bool {
+pub(crate) fn enum_is_fieldless(e: &syn::DataEnum) -> bool {
     e.variants.iter().all(variant_is_fieldless)
 }
 
-pub fn find_default_variant(item: &syn::DataEnum) -> Option<&syn::Variant> {
+pub(crate) fn find_default_variant(item: &syn::DataEnum) -> Option<&syn::Variant> {
     item.variants.iter().find(|v| variant_is_default(v))
 }
 
-pub fn check_variants(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<()> {
+pub(crate) fn check_variants(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<()> {
     let variants = &item.variants;
     let default_variant = item.variants.iter().find(|v| variant_is_default(v));
 
@@ -189,13 +189,12 @@ pub fn check_variants(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<
     }
 }
 
-pub fn check_enum_repr(input: &syn::DeriveInput) -> Result<()> {
-    if let Some(repr_attr) = input.attrs.iter().find(|a| {
-        a.path()
-            .get_ident()
-            .map(|i| &i.to_string() == "repr")
-            .unwrap_or(false)
-    }) {
+pub(crate) fn check_enum_repr(input: &syn::DeriveInput) -> Result<()> {
+    if let Some(repr_attr) = input
+        .attrs
+        .iter()
+        .find(|a| a.path().get_ident().is_some_and(|i| i == "repr"))
+    {
         if let Ok(repr_ident) = repr_attr.parse_args::<syn::Ident>() {
             let repr_str = repr_ident.to_string();
             if &repr_str != "i32" {
@@ -226,7 +225,7 @@ pub fn check_enum_repr(input: &syn::DeriveInput) -> Result<()> {
 /// A `repr` whose arguments do not parse is reported as packed: that only
 /// costs the in-place fast path, whereas missing a real `packed` would be
 /// unsound.
-pub fn is_repr_packed(input: &syn::DeriveInput) -> bool {
+pub(crate) fn is_repr_packed(input: &syn::DeriveInput) -> bool {
     let mut packed = false;
     for attr in &input.attrs {
         if !attr.path().is_ident("repr") {

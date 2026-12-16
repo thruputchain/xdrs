@@ -32,7 +32,7 @@ fn byte_array_various_sizes() {
 
         assert_eq!(
             json,
-            format!(r#"{{ "type": "fixed opaque", "len": {} }}"#, size)
+            format!(r#"{{ "type": "fixed opaque", "len": {size} }}"#)
         );
     }
 }
@@ -192,7 +192,7 @@ fn byte_array_xdr_spec() {
     }
 
     let def = Data::def();
-    let def_str = format!("{}", def);
+    let def_str = format!("{def}");
 
     assert_eq!(
         def_str,
@@ -213,7 +213,7 @@ fn mixed_arrays_xdr_spec() {
     }
 
     let def = MixedData::def();
-    let def_str = format!("{}", def);
+    let def_str = format!("{def}");
 
     assert_eq!(
         def_str,
@@ -351,7 +351,7 @@ fn nested_byte_array_xdr_spec() {
     }
 
     let def = Data::def();
-    let def_str = format!("{}", def);
+    let def_str = format!("{def}");
 
     // Should show a struct with embedded struct for the array element type
     assert!(def_str.contains("struct Data"));

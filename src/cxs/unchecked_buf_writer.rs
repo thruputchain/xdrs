@@ -24,6 +24,7 @@ type Mu8 = MaybeUninit<u8>;
 ///
 /// Buffer overflow is caught by `debug_assert!` in debug builds; in release
 /// builds it is undefined behavior.
+#[derive(Debug)]
 pub struct UncheckedBufWriter<'a> {
     buf: &'a mut [Mu8],
     written: usize,
@@ -98,7 +99,7 @@ mod tests {
 
     // Writes `v` with both the checked and unchecked CXS writers and
     // asserts identical output.
-    fn check<T: crate::WriteXDR>(v: &T, write_unchecked: impl FnOnce(&mut UncheckedBufWriter)) {
+    fn check<T: crate::WriteXDR>(v: &T, write_unchecked: impl FnOnce(&mut UncheckedBufWriter<'_>)) {
         let mut cbuf = [MaybeUninit::uninit(); 64];
         let clen = crate::cxs::encode_into(v, &mut cbuf).unwrap();
 
@@ -171,17 +172,17 @@ mod tests {
     fn bool_floats_opaque() {
         // SAFETY (each): the 64-byte buffer covers the worst-case size.
         check(&true, |w| unsafe {
-            WriterUnchecked::<CXS>::write_bool(w, true)
+            WriterUnchecked::<CXS>::write_bool(w, true);
         });
         check(&1.5f32, |w| unsafe {
-            WriterUnchecked::<CXS>::write_f32(w, 1.5)
+            WriterUnchecked::<CXS>::write_f32(w, 1.5);
         });
         check(&1.5f64, |w| unsafe {
-            WriterUnchecked::<CXS>::write_f64(w, 1.5)
+            WriterUnchecked::<CXS>::write_f64(w, 1.5);
         });
         let bytes: &[u8] = b"hello";
         check(&bytes, |w| unsafe {
-            WriterUnchecked::<CXS>::write_opaque_variable(w, b"hello")
+            WriterUnchecked::<CXS>::write_opaque_variable(w, b"hello");
         });
     }
 

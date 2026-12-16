@@ -1,6 +1,7 @@
 use xdr_repr::*;
 
 #[repr(i32)]
+#[derive(Debug)]
 pub enum E {
     Alpha = 1,
     Beta = 2,
@@ -30,6 +31,7 @@ check_format! { enum_format
         "};"
 }
 
+#[derive(Debug)]
 pub struct S {
     pub my_enum: E,
     pub my_enum_inline: E, // Can't actually do inline enum in Rust

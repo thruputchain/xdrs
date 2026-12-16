@@ -135,9 +135,9 @@ fn struct_into_from_type() {
     #[xdr(into_type = "u32", from_type = "u32")]
     struct U32(u8);
 
-    impl Into<u32> for U32 {
-        fn into(self) -> u32 {
-            self.0.into()
+    impl From<U32> for u32 {
+        fn from(n: U32) -> Self {
+            n.0.into()
         }
     }
 
@@ -164,9 +164,9 @@ fn struct_via_type() {
     #[xdr(via = "u32")]
     struct U32(u8);
 
-    impl Into<u32> for U32 {
-        fn into(self) -> u32 {
-            self.0.into()
+    impl From<U32> for u32 {
+        fn from(n: U32) -> Self {
+            n.0.into()
         }
     }
 
@@ -197,9 +197,9 @@ fn field_into_from_type() {
         }
     }
 
-    impl Into<u32> for U32 {
-        fn into(self) -> u32 {
-            self.0
+    impl From<U32> for u32 {
+        fn from(n: U32) -> Self {
+            n.0
         }
     }
 
@@ -230,9 +230,9 @@ fn field_via_type() {
         }
     }
 
-    impl Into<u32> for U32 {
-        fn into(self) -> u32 {
-            self.0
+    impl From<U32> for u32 {
+        fn from(n: U32) -> Self {
+            n.0
         }
     }
 

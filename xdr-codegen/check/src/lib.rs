@@ -3,6 +3,7 @@
 //! hogd's `x23/tests/rust_check`.
 
 #[rustfmt::skip]
+#[allow(missing_debug_implementations)]
 mod generated;
 pub use generated::*;
 
@@ -15,7 +16,7 @@ use thruput_rpc_api::{ProgramError, RpcError};
 
 // In-place decoding fixes the field's lifetime behind a mutable pointer.
 // Generated borrowed newtypes must accept a reader that outlives that field.
-#[derive(xdrs::ReadXDR, xdrs::WriteXDR)]
+#[derive(Debug, xdrs::ReadXDR, xdrs::WriteXDR)]
 pub struct BorrowedHash<'a> {
     pub hash: &'a Hash,
 }
@@ -47,7 +48,7 @@ impl Ticks {
         Ticks::new(hundreds * 100)
     }
 
-    pub const fn as_hundreds(self) -> u64 {
+    pub const fn into_hundreds(self) -> u64 {
         self.into_inner() / 100
     }
 }
@@ -70,6 +71,7 @@ impl Token {
     }
 }
 
+#[derive(Debug)]
 pub struct Server;
 
 // Handlers are plain `async fn`s; a concrete reply type refines the trait's
@@ -398,7 +400,7 @@ mod tests {
         }
     }
 
-    fn round_trip(client: check_check_v1_Client) {
+    fn round_trip(client: &check_check_v1_Client) {
         block_on(async {
             client.ping().await.unwrap();
             assert_eq!(client.add(1, 2).await.unwrap(), 3);
@@ -427,7 +429,7 @@ mod tests {
     #[test]
     fn private_inner_newtype_encodes_as_its_wrapped_value() {
         const SOME_TICKS: Ticks = Ticks::from_hundreds(36);
-        assert_eq!(SOME_TICKS.as_hundreds(), 36);
+        assert_eq!(SOME_TICKS.into_hundreds(), 36);
         assert!(Ticks::ZERO < SOME_TICKS);
         let bytes = xdrs::txs::encode(&SOME_TICKS).unwrap();
         assert_eq!(bytes, xdrs::txs::encode(&3_600u64).unwrap());
@@ -436,12 +438,14 @@ mod tests {
 
     #[test]
     fn clients_decode_owned_replies() {
-        round_trip(check_check_v1_Client::new(Arc::new(Loopback(dispatcher()))));
+        round_trip(&check_check_v1_Client::new(Arc::new(
+            Loopback(dispatcher()),
+        )));
     }
 
     #[test]
     fn clients_decode_where_the_sender_holds_the_reply() {
-        round_trip(check_check_v1_Client::new(Arc::new(Reader(dispatcher()))));
+        round_trip(&check_check_v1_Client::new(Arc::new(Reader(dispatcher()))));
     }
 
     #[test]
