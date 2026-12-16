@@ -7,6 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+# The clippy lints the org's Rust repositories share, as the root manifest's
+# `[workspace.lints.clippy]` has them: keep the lines the same.
+[lints.clippy]
+unnecessary_wraps = "warn"
+unused_result_ok = "warn"
+
 [features]
 default = ["std"]
 std = []

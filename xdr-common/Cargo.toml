@@ -23,6 +23,12 @@ alloc = ["escape-bytes/alloc"]
 serde = ["alloc", "dep:serde"]
 schemars = ["alloc", "dep:schemars"]
 
+# The clippy lints the org's Rust repositories share, as the root manifest's
+# `[workspace.lints.clippy]` has them: keep the lines the same.
+[lints.clippy]
+unnecessary_wraps = "warn"
+unused_result_ok = "warn"
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

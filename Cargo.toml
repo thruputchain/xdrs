@@ -66,6 +66,14 @@ unreachable_pub = "warn"
 elided_lifetimes_in_paths = "warn"
 
 [workspace.lints.clippy]
+# The clippy lints the org's Rust repositories share: keep these lines the
+# same as theirs. The xdrs crates, which don't inherit this table, repeat
+# them in their own `[lints.clippy]`.
+# A function that only ever returns `Ok` or `Some` has no use for the wrapper.
+unnecessary_wraps = "warn"
+# `fallible().ok();` drops the error without a trace.
+unused_result_ok = "warn"
+
 # Correctness & clarity (pedantic subset — useful without being noisy)
 cloned_instead_of_copied = "warn"
 explicit_iter_loop = "warn"
@@ -79,7 +87,6 @@ unnested_or_patterns = "warn"
 
 # Performance
 trivially_copy_pass_by_ref = "warn"
-unnecessary_wraps = "warn"
 
 # Nursery (stable enough to be useful)
 redundant_pub_crate = "warn"
@@ -168,6 +175,12 @@ ns = ["repr", "xdr-repr/ns"]
 
 [lints.rust]
 unsafe_code = "allow"
+
+# The clippy lints the org's Rust repositories share, as the root manifest's
+# `[workspace.lints.clippy]` has them: keep the lines the same.
+[lints.clippy]
+unnecessary_wraps = "warn"
+unused_result_ok = "warn"
 
 [package.metadata.docs.rs]
 all-features = true

@@ -23,6 +23,12 @@ unsafe_code = "forbid"
 missing_docs = "warn"
 missing_debug_implementations = "warn"
 
+# The clippy lints the org's Rust repositories share, as the root manifest's
+# `[workspace.lints.clippy]` has them: keep the lines the same.
+[lints.clippy]
+unnecessary_wraps = "warn"
+unused_result_ok = "warn"
+
 [dependencies]
 prettyplease = "0.3.0"
 proc-macro2 = { version = "1.0.105", default-features = false }

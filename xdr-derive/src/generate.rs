@@ -193,7 +193,7 @@ fn write_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<TokenStr
         .iter()
         .enumerate()
         .map(|(i, v)| discriminant_arm(i, v, input))
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
 
     let payload_variants = item
         .variants
@@ -272,11 +272,7 @@ fn write_enum_fast(_input: &syn::DeriveInput, _item: &syn::DataEnum) -> Option<T
 }
 
 /// An arm mapping a variant to the `i32` it writes as its wire discriminant.
-fn discriminant_arm(
-    index: usize,
-    v: &syn::Variant,
-    input: &syn::DeriveInput,
-) -> Result<TokenStream> {
+fn discriminant_arm(index: usize, v: &syn::Variant, input: &syn::DeriveInput) -> TokenStream {
     let is_default_arm = variant_is_default(v);
     let var_ident = &v.ident;
     let ty_ident = &input.ident;
@@ -294,9 +290,9 @@ fn discriminant_arm(
         quote! { #variant_idx }
     };
 
-    Ok(quote! {
+    quote! {
         #ty_ident::#var_ident #var_bindings => #discriminant,
-    })
+    }
 }
 
 /// An arm writing a variant's fields, in declaration order.  The discriminant
@@ -409,7 +405,7 @@ pub fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
 
 fn read_data(input: &syn::DeriveInput, attrs: &InputAttrs) -> Result<TokenStream> {
     if let Some(from_type) = attrs.from_type.as_ref().or(attrs.via.as_ref()) {
-        return read_from_type(input, from_type);
+        return Ok(read_from_type(input, from_type));
     }
 
     match &input.data {
@@ -420,20 +416,20 @@ fn read_data(input: &syn::DeriveInput, attrs: &InputAttrs) -> Result<TokenStream
 }
 
 // Target type must impl From<from_type>
-fn read_from_type(input: &syn::DeriveInput, from_type: &syn::Type) -> Result<TokenStream> {
+fn read_from_type(input: &syn::DeriveInput, from_type: &syn::Type) -> TokenStream {
     let ty_ident = &input.ident;
     let (_, ty_generics, where_clause) = input.generics.split_for_impl();
     let generics = modify_for_reader_impl(input.generics.clone());
     let (impl_generics, _, _) = generics.split_for_impl();
 
-    Ok(quote! {
+    quote! {
         impl #impl_generics __xdrs::ReadXDR<'_r> for #ty_ident #ty_generics #where_clause {
             fn read_xdr<__R: __xdrs::Reader<'_r>>(r: &mut __R) -> __xdrs::ReadResult<Self> {
                 let from_val: #from_type = __xdrs::read_xdr(r)?;
                 Ok(::core::convert::Into::into(from_val))
             }
         }
-    })
+    }
 }
 
 fn read_struct(input: &syn::DeriveInput, item: &syn::DataStruct) -> Result<TokenStream> {
