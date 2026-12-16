@@ -27,14 +27,8 @@ syn = { version = "3.0.3", features = ["visit"] }
 [dev-dependencies]
 xdrs = { package = "thruput-xdrs", path = "..", features = ["alloc", "derive", "repr"] }
 
-[lints.rust]
-unsafe_code = "forbid"
-
-# The clippy lints the org's Rust repositories share, as the root manifest's
-# `[workspace.lints.clippy]` has them: keep the lines the same.
-[lints.clippy]
-unnecessary_wraps = "warn"
-unused_result_ok = "warn"
+[lints]
+workspace = true
 
 [package.metadata.docs.rs]
 all-features = true

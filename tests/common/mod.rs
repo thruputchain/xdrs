@@ -4,7 +4,7 @@ use core::fmt::Debug;
 use core::mem::MaybeUninit as MU;
 use xdrs::*;
 
-pub trait Format {
+pub(crate) trait Format {
     fn name() -> &'static str;
 
     fn decode<'r, 'a: 'r, T: ReadXDR<'r>>(buf: &'a [u8]) -> Result<T, ReadError>;
@@ -49,7 +49,7 @@ pub trait Format {
 }
 
 #[allow(clippy::upper_case_acronyms)]
-pub struct CXS;
+pub(crate) struct CXS;
 
 impl Format for CXS {
     fn name() -> &'static str {
@@ -79,7 +79,7 @@ impl Format for CXS {
 }
 
 #[allow(clippy::upper_case_acronyms)]
-pub struct TXS;
+pub(crate) struct TXS;
 
 impl Format for TXS {
     fn name() -> &'static str {
@@ -108,7 +108,7 @@ impl Format for TXS {
     }
 }
 
-pub trait Check: Format {
+pub(crate) trait Check: Format {
     fn check_decode<'r, T>(val: &T, expected: &'r [u8])
     where
         T: Debug + Eq + ReadXDR<'r>,

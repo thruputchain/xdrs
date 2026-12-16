@@ -71,10 +71,10 @@ pub fn generate(spec: &Spec, options: &Options) -> Result<String, Vec<Diagnostic
         out.push_str(&spec.header);
         out.push('\n');
     }
-    out.push_str(&print(g.prelude()));
+    out.push_str(&print(&g.prelude()));
     for item in g.items {
         out.push('\n');
-        out.push_str(&print(item));
+        out.push_str(&print(&item));
     }
     Ok(out)
 }
@@ -120,7 +120,7 @@ fn collect_names(
     }
 }
 
-fn print(tokens: TokenStream) -> String {
+fn print(tokens: &TokenStream) -> String {
     let file: syn::File = match syn::parse2(tokens.clone()) {
         Ok(file) => file,
         Err(e) => panic!("the Rust backend generated invalid Rust ({e}):\n{tokens}"),
@@ -206,7 +206,7 @@ impl Gen<'_> {
     }
 
     /// The attribute `#[attr]`, gated on `feature`.
-    fn attr(&self, feature: &str, attr: TokenStream) -> TokenStream {
+    fn attr(&self, feature: &str, attr: &TokenStream) -> TokenStream {
         match self.mode(feature) {
             Mode::On => quote! { #[#attr] },
             Mode::Off => quote! {},
@@ -234,7 +234,7 @@ impl Gen<'_> {
     }
 
     /// The attribute `#[attr]`, for whatever any of `features` enables.
-    fn attr_any(&self, features: &[&str], attr: TokenStream) -> TokenStream {
+    fn attr_any(&self, features: &[&str], attr: &TokenStream) -> TokenStream {
         match self.any_cfg(features) {
             None => quote! {},
             Some(None) => quote! { #[#attr] },
@@ -268,7 +268,7 @@ impl Gen<'_> {
     /// The derives most generated types share.
     fn derives(&self, markers: Markers) -> TokenStream {
         let encoding = self.encoding_derives(markers);
-        let spec = self.attr("spec", quote! { derive(XDR) });
+        let spec = self.attr("spec", &quote! { derive(XDR) });
         quote! { #encoding #spec }
     }
 
@@ -279,13 +279,13 @@ impl Gen<'_> {
         } else {
             quote! { derive(ReadXDR, WriteXDR, ConstXDRSize) }
         };
-        let serde = self.attr("serde", quote! { derive(Serialize, Deserialize) });
-        let xdrs = self.attr("xdrs", xdrs_derive);
+        let serde = self.attr("serde", &quote! { derive(Serialize, Deserialize) });
+        let xdrs = self.attr("xdrs", &xdrs_derive);
         quote! { #serde #xdrs }
     }
 
     fn schema_derive(&self) -> TokenStream {
-        self.attr("schema", quote! { derive(schemars::JsonSchema) })
+        self.attr("schema", &quote! { derive(schemars::JsonSchema) })
     }
 
     /// `Clone`, `Debug` and the comparison traits, as the markers allow.
@@ -546,11 +546,11 @@ impl Gen<'_> {
         let comment = Comment::parse(&item.comment);
         match &item.kind {
             ItemKind::Typedef(decl) if comment.markers.newtype => {
-                self.newtype(decl, item.span, &comment)
+                self.newtype(decl, item.span, &comment);
             }
             ItemKind::Typedef(decl) => {
                 self.no_private_inner(&comment, decl.name.span);
-                self.typedef(decl, item.span, &comment)
+                self.typedef(decl, item.span, &comment);
             }
             ItemKind::Enum(Named { name, body }) => {
                 self.no_private_inner(&comment, name.span);
@@ -566,11 +566,11 @@ impl Gen<'_> {
             }
             ItemKind::Const(c) => {
                 self.no_private_inner(&comment, c.name.span);
-                self.constant(c, &comment)
+                self.constant(c, &comment);
             }
             ItemKind::Program(p) => {
                 self.no_private_inner(&comment, p.name.span);
-                self.program(p, &comment)
+                self.program(p, &comment);
             }
             ItemKind::Namespace(ns) => self.items(&ns.body),
             ItemKind::Literal(_) => {}
@@ -678,9 +678,9 @@ impl Gen<'_> {
             Value::Number(n) if n.value <= 32 => quote! { #[derive(Default, Copy)] },
             _ => quote! { #[derive(Copy)] },
         });
-        let transparent = self.attr("serde", quote! { serde(transparent) });
+        let transparent = self.attr("serde", &quote! { serde(transparent) });
         let hex = opaque_len
-            .map(|_| self.attr("serde", quote! { serde(with = "xdr_common::serde_hex") }));
+            .map(|_| self.attr("serde", &quote! { serde(with = "xdr_common::serde_hex") }));
         self.items.push(quote! {
             #doc
             #derives
@@ -835,13 +835,13 @@ impl Gen<'_> {
         let DeclType::Opaque { len } = ty else {
             return quote! {};
         };
-        let serde = self.attr("serde", quote! { serde(with = "xdr_common::serde_hex") });
+        let serde = self.attr("serde", &quote! { serde(with = "xdr_common::serde_hex") });
         // schemars borrows a schema from serde(with)'s type, so describe the
         // hex string itself.
         let n = self.bound(len);
         let schema = self.attr(
             "schema",
-            quote! {
+            &quote! {
                 schemars(
                     with = "String",
                     length(equal = 2 * (#n as usize)),
@@ -903,7 +903,7 @@ impl Gen<'_> {
         let derives = self.encoding_derives(markers);
         let schema = self.schema_derive();
         let std_derives = Self::std_derives(markers);
-        let transparent = self.attr("serde", quote! { serde(transparent) });
+        let transparent = self.attr("serde", &quote! { serde(transparent) });
         self.items.push(quote! {
             #doc
             #derives

@@ -130,6 +130,7 @@
 //!
 //! [RFC-4506]: https://datatracker.ietf.org/doc/html/rfc4506
 
+#![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 mod attrs;

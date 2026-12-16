@@ -1,7 +1,7 @@
 #![allow(unused_imports)]
 #![allow(dead_code)]
 
-pub use crate::cfg::*;
+pub(crate) use crate::cfg::*;
 
 use core::error;
 
@@ -50,7 +50,7 @@ use core::array::TryFromSliceError;
 use core::fmt;
 
 impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Invalid => write!(f, "xdr value invalid"),
             Error::Unsupported => write!(f, "xdr value unsupported"),

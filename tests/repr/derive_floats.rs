@@ -1,7 +1,7 @@
 use xdr_repr::*;
 use xdrs::*;
 
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct Measurement {
     pub temperature: f32,
     pub ratio: f64,

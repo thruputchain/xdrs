@@ -1,5 +1,8 @@
 //! `thruput-xdr-fmt`: reindents `.x` files in place.
 
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;

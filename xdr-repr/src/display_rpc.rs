@@ -51,7 +51,7 @@ impl Display for Version {
         f.write_str("\t")?;
         writeln!(f, "version {} {{", self.id)?;
 
-        for p in self.procedures.iter() {
+        for p in &self.procedures {
             write!(f, "{p}")?;
         }
 
@@ -63,7 +63,7 @@ impl Display for Program {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
         writeln!(f, "program {} {{", self.id)?;
 
-        for v in self.versions.iter() {
+        for v in &self.versions {
             v.fmt(f)?;
         }
 

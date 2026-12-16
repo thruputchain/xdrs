@@ -127,7 +127,7 @@ impl Gen<'_> {
 
         if let Some((doc, payload)) = default {
             // Both the encoding derives and `derive(XDR)` read it.
-            let attr = self.attr_any(&["xdrs", "spec"], quote! { xdr(default_variant) });
+            let attr = self.attr_any(&["xdrs", "spec"], &quote! { xdr(default_variant) });
             let payload = payload.map(|p| quote! { , #p });
             // The derived const writers write this field through its type's
             // own const methods, or directly if the type is named as a
@@ -167,7 +167,7 @@ impl Gen<'_> {
         let std_derives = Self::std_derives(markers);
         let derives = self.derives(markers);
         let discriminant = switch.to_string();
-        let discriminant = self.attr("xdrs", quote! { xdr(discriminant = #discriminant) });
+        let discriminant = self.attr("xdrs", &quote! { xdr(discriminant = #discriminant) });
         let schema = self.schema_derive();
         self.items.push(quote! {
             #doc

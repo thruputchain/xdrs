@@ -18,10 +18,6 @@ pub trait HasSpecification {
 /// Types that can produce an XDR definition.
 ///
 /// This trait is automatically implemented for types that implement [`HasTypeDef`].
-#[expect(
-    clippy::upper_case_acronyms,
-    reason = "XDR is the format's name, and the trait is public API"
-)]
 pub trait XDR {
     /// Returns the XDR definition for this type.
     fn def() -> Definition;

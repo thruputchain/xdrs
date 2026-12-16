@@ -215,6 +215,7 @@ pub trait ReadXDR<'r>: Sized {
 /// Implementations that initialize the value piecewise write through
 /// [`Slot::as_mut_ptr`] and then call [`Slot::assume_init`].
 #[repr(transparent)]
+#[derive(Debug)]
 pub struct Slot<'s, T> {
     slot: &'s mut MU<T>,
 }
@@ -283,6 +284,7 @@ impl<'s, T> Slot<'s, T> {
 /// Only [`Slot::write`] and [`Slot::assume_init`] produce one, so holding
 /// an `Init<'s, T>` means the slot it came from holds a valid `T`.
 #[repr(transparent)]
+#[derive(Debug)]
 pub struct Init<'s, T> {
     value: &'s mut T,
 }
@@ -318,6 +320,7 @@ pub mod in_place {
     /// Generated code creates one guard per field as it goes and forgets
     /// them all once every field is written. Guards drop in reverse order on
     /// an early return, which unwinds exactly the fields written so far.
+    #[derive(Debug)]
     pub struct FieldGuard<T>(*mut T);
 
     impl<T> Drop for FieldGuard<T> {
@@ -426,7 +429,7 @@ where
         core::mem::forget(guard);
 
         // SAFETY: all elements have been initialized
-        let arr = unsafe { mu::array_assume_init(arr) };
+        let arr = unsafe { mu::array_assume_init(&arr) };
 
         Ok(arr)
     }
@@ -497,7 +500,7 @@ impl<'r, const N: usize> ReadXDR<'r> for [u8; N] {
         r.read_opaque_fixed_into(&mut arr, N as u32)?;
 
         // SAFETY: read_opaque_fixed_into initialized all N elements.
-        let arr = unsafe { mu::array_assume_init(arr) };
+        let arr = unsafe { mu::array_assume_init(&arr) };
 
         Ok(arr)
     }

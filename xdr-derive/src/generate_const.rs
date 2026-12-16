@@ -39,7 +39,7 @@ impl Attrs {
     }
 }
 
-pub fn const_write_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
+pub(crate) fn const_write_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let attrs = Attrs::from_derive_input(input)?;
     attrs.check_no_conversion(input)?;
     let krate = attrs.crate_path();
@@ -164,7 +164,7 @@ impl Format {
 /// every field bounds as `<FieldTy as ConstMaxSize>::MAX_SIZE`, so no type
 /// shapes are recognized syntactically and foreign types participate by
 /// implementing the traits.
-pub fn const_xdr_size(input: &syn::DeriveInput) -> Result<TokenStream> {
+pub(crate) fn const_xdr_size(input: &syn::DeriveInput) -> Result<TokenStream> {
     let attrs = Attrs::from_derive_input(input)?;
     attrs.check_no_conversion(input)?;
     let krate = attrs.crate_path();
@@ -204,7 +204,7 @@ fn max_size_data(input: &syn::DeriveInput) -> Result<TokenStream> {
 fn max_size_impl_struct(input: &syn::DeriveInput, item: &syn::DataStruct) -> Result<TokenStream> {
     let cxs_bound = trait_max_fields_expr(&item.fields, Format::Cxs)?;
     let txs_bound = trait_max_fields_expr(&item.fields, Format::Txs)?;
-    Ok(max_size_impls(input, cxs_bound, txs_bound))
+    Ok(max_size_impls(input, &cxs_bound, &txs_bound))
 }
 
 fn max_size_impl_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<TokenStream> {
@@ -212,16 +212,16 @@ fn max_size_impl_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<
     check_variants(input, item)?;
 
     let krate = Attrs::from_derive_input(input)?.crate_path();
-    let encoding = discriminant_encoding(input, quote! { #krate::XDRDiscriminant })?;
+    let encoding = discriminant_encoding(input, &quote! { #krate::XDRDiscriminant })?;
     let cxs_bound = trait_max_variants_expr(item, Format::Cxs, &encoding)?;
     let txs_bound = trait_max_variants_expr(item, Format::Txs, &encoding)?;
-    Ok(max_size_impls(input, cxs_bound, txs_bound))
+    Ok(max_size_impls(input, &cxs_bound, &txs_bound))
 }
 
 fn max_size_impls(
     input: &syn::DeriveInput,
-    cxs_bound: TokenStream,
-    txs_bound: TokenStream,
+    cxs_bound: &TokenStream,
+    txs_bound: &TokenStream,
 ) -> TokenStream {
     let ty_ident = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
@@ -341,11 +341,11 @@ fn const_size_field(index: usize, field: &syn::Field, fmt: Format) -> Result<Tok
     attrs.check_no_conversion(field)?;
 
     let fa = FieldAccess::new(index, field);
-    const_size_value_expr(quote! { &self.#fa }, &field.ty, fmt)
+    const_size_value_expr(&quote! { &self.#fa }, &field.ty, fmt)
 }
 
 fn const_size_value_expr(
-    expr_ref: TokenStream,
+    expr_ref: &TokenStream,
     ty: &syn::Type,
     fmt: Format,
 ) -> Result<TokenStream> {
@@ -399,7 +399,7 @@ fn const_size_value_expr(
                 }
             });
         }
-        let inner_size = const_size_value_expr(quote! { &slice[i] }, elem, fmt)?;
+        let inner_size = const_size_value_expr(&quote! { &slice[i] }, elem, fmt)?;
         return Ok(quote! {
             {
                 let slice = (#expr_ref).as_slice();
@@ -425,7 +425,7 @@ fn const_size_value_expr(
     }
 
     if let Some(inner) = option_inner(ty) {
-        let inner_size = const_size_value_expr(quote! { _inner }, inner, fmt)?;
+        let inner_size = const_size_value_expr(&quote! { _inner }, inner, fmt)?;
         return Ok(quote! {
             match #expr_ref {
                 Some(_inner) => #mod_path::size_i32(1) + #inner_size,
@@ -435,8 +435,8 @@ fn const_size_value_expr(
     }
 
     if let Some((ok_ty, err_ty)) = result_inners(ty) {
-        let ok_size = const_size_value_expr(quote! { _inner }, ok_ty, fmt)?;
-        let err_size = const_size_value_expr(quote! { _inner }, err_ty, fmt)?;
+        let ok_size = const_size_value_expr(&quote! { _inner }, ok_ty, fmt)?;
+        let err_size = const_size_value_expr(&quote! { _inner }, err_ty, fmt)?;
         return Ok(quote! {
             match #expr_ref {
                 Ok(_inner) => #mod_path::size_i32(0) + #ok_size,
@@ -446,7 +446,7 @@ fn const_size_value_expr(
     }
 
     if let Some(inner) = slice_ref_inner(ty) {
-        let inner_size = const_size_value_expr(quote! { &slice[i] }, inner, fmt)?;
+        let inner_size = const_size_value_expr(&quote! { &slice[i] }, inner, fmt)?;
         return Ok(quote! {
             {
                 let slice = *#expr_ref;
@@ -463,7 +463,7 @@ fn const_size_value_expr(
     }
 
     if let Some((inner, _)) = array_inner(ty) {
-        let inner_size = const_size_value_expr(quote! { &arr[i] }, inner, fmt)?;
+        let inner_size = const_size_value_expr(&quote! { &arr[i] }, inner, fmt)?;
         return Ok(quote! {
             {
                 let arr = #expr_ref;
@@ -483,7 +483,7 @@ fn const_size_value_expr(
         let elem_sizes = elems
             .iter()
             .enumerate()
-            .map(|(i, elem)| const_size_value_expr(tuple_elem_ref(&expr_ref, i), elem, fmt))
+            .map(|(i, elem)| const_size_value_expr(&tuple_elem_ref(expr_ref, i), elem, fmt))
             .collect::<Result<Vec<_>>>()?;
         return Ok(quote! { 0 #(+ #elem_sizes)* });
     }
@@ -494,11 +494,11 @@ fn const_size_value_expr(
     // coercion at the use site (`&[u8; N]` to `&[u8]`) would otherwise make
     // inference pick `T = [u8]`.
     if let Some(inner) = box_inner(ty) {
-        return const_size_value_expr(quote! { box_as_ref::<#inner>(#expr_ref) }, inner, fmt);
+        return const_size_value_expr(&quote! { box_as_ref::<#inner>(#expr_ref) }, inner, fmt);
     }
 
     if let syn::Type::Reference(r) = ty {
-        return const_size_value_expr(quote! { *#expr_ref }, &r.elem, fmt);
+        return const_size_value_expr(&quote! { *#expr_ref }, &r.elem, fmt);
     }
 
     Ok(quote! { (#expr_ref).#size_method() })
@@ -509,11 +509,11 @@ fn const_write_field(index: usize, field: &syn::Field, fmt: Format) -> Result<To
     attrs.check_no_conversion(field)?;
 
     let fa = FieldAccess::new(index, field);
-    const_write_value_expr(quote! { &self.#fa }, &field.ty, fmt)
+    const_write_value_expr(&quote! { &self.#fa }, &field.ty, fmt)
 }
 
 fn const_write_value_expr(
-    expr_ref: TokenStream,
+    expr_ref: &TokenStream,
     ty: &syn::Type,
     fmt: Format,
 ) -> Result<TokenStream> {
@@ -563,7 +563,7 @@ fn const_write_value_expr(
                 }
             });
         }
-        let inner_write = const_write_value_expr(quote! { &slice[i] }, elem, fmt)?;
+        let inner_write = const_write_value_expr(&quote! { &slice[i] }, elem, fmt)?;
         return Ok(quote! {
             {
                 let slice = (#expr_ref).as_slice();
@@ -588,7 +588,7 @@ fn const_write_value_expr(
     }
 
     if let Some(inner) = option_inner(ty) {
-        let inner_write = const_write_value_expr(quote! { _inner }, inner, fmt)?;
+        let inner_write = const_write_value_expr(&quote! { _inner }, inner, fmt)?;
         return Ok(quote! {
             match #expr_ref {
                 Some(_inner) => {
@@ -601,8 +601,8 @@ fn const_write_value_expr(
     }
 
     if let Some((ok_ty, err_ty)) = result_inners(ty) {
-        let ok_write = const_write_value_expr(quote! { _inner }, ok_ty, fmt)?;
-        let err_write = const_write_value_expr(quote! { _inner }, err_ty, fmt)?;
+        let ok_write = const_write_value_expr(&quote! { _inner }, ok_ty, fmt)?;
+        let err_write = const_write_value_expr(&quote! { _inner }, err_ty, fmt)?;
         return Ok(quote! {
             match #expr_ref {
                 Ok(_inner) => {
@@ -618,7 +618,7 @@ fn const_write_value_expr(
     }
 
     if let Some(inner) = slice_ref_inner(ty) {
-        let inner_write = const_write_value_expr(quote! { &slice[i] }, inner, fmt)?;
+        let inner_write = const_write_value_expr(&quote! { &slice[i] }, inner, fmt)?;
         return Ok(quote! {
             {
                 let slice = *#expr_ref;
@@ -634,7 +634,7 @@ fn const_write_value_expr(
     }
 
     if let Some((inner, _)) = array_inner(ty) {
-        let inner_write = const_write_value_expr(quote! { &arr[i] }, inner, fmt)?;
+        let inner_write = const_write_value_expr(&quote! { &arr[i] }, inner, fmt)?;
         return Ok(quote! {
             {
                 let arr = #expr_ref;
@@ -652,17 +652,17 @@ fn const_write_value_expr(
         let elem_writes = elems
             .iter()
             .enumerate()
-            .map(|(i, elem)| const_write_value_expr(tuple_elem_ref(&expr_ref, i), elem, fmt))
+            .map(|(i, elem)| const_write_value_expr(&tuple_elem_ref(expr_ref, i), elem, fmt))
             .collect::<Result<Vec<_>>>()?;
         return Ok(quote! { #(#elem_writes)* });
     }
 
     if let Some(inner) = box_inner(ty) {
-        return const_write_value_expr(quote! { box_as_ref::<#inner>(#expr_ref) }, inner, fmt);
+        return const_write_value_expr(&quote! { box_as_ref::<#inner>(#expr_ref) }, inner, fmt);
     }
 
     if let syn::Type::Reference(r) = ty {
-        return const_write_value_expr(quote! { *#expr_ref }, &r.elem, fmt);
+        return const_write_value_expr(&quote! { *#expr_ref }, &r.elem, fmt);
     }
 
     Ok(quote! { (#expr_ref).#method(w); })
@@ -675,7 +675,7 @@ fn const_write_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<To
     let ty_ident = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let krate = Attrs::from_derive_input(input)?.crate_path();
-    let encoding = discriminant_encoding(input, quote! { #krate::XDRDiscriminant })?;
+    let encoding = discriminant_encoding(input, &quote! { #krate::XDRDiscriminant })?;
 
     let cxs_arms = item
         .variants
@@ -833,11 +833,11 @@ fn const_size_variant(
 }
 
 fn const_size_binding_expr(bind: &syn::Ident, ty: &syn::Type, fmt: Format) -> Result<TokenStream> {
-    const_size_value_expr(quote! { #bind }, ty, fmt)
+    const_size_value_expr(&quote! { #bind }, ty, fmt)
 }
 
 fn const_write_binding_expr(bind: &syn::Ident, ty: &syn::Type, fmt: Format) -> Result<TokenStream> {
-    const_write_value_expr(quote! { #bind }, ty, fmt)
+    const_write_value_expr(&quote! { #bind }, ty, fmt)
 }
 
 fn const_var_bindings(fields: &syn::Fields) -> TokenStream {

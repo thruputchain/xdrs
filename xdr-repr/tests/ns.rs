@@ -1,5 +1,6 @@
 use xdr_repr::*;
 
+#[derive(Debug)]
 pub struct Garbage {
     pub weight: u32,
 }

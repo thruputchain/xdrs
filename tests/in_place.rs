@@ -215,7 +215,7 @@ struct WithBorrows<'a> {
 #[test]
 fn borrowed_fields_decode_in_place() {
     let buf = txs::encode(&(&b"xyz"[..], [b'a', b'b'], "hi")).unwrap();
-    let out: Box<WithBorrows> = txs::decode(&buf).unwrap();
+    let out: Box<WithBorrows<'_>> = txs::decode(&buf).unwrap();
     assert_eq!(out.bytes, b"xyz");
     assert_eq!(out.fixed, b"ab");
     assert_eq!(out.text, "hi");

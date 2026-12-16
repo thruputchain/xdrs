@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use crate::cfg::*;
-pub use crate::error::*;
+pub(crate) use crate::error::*;
 
 use core::fmt;
 use core::marker::PhantomData;
@@ -120,8 +120,8 @@ where
         {
             type Value = VecM<T, MAX>;
 
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                write!(f, "a sequence with length at most {}", MAX)
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "a sequence with length at most {MAX}")
             }
 
             fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>

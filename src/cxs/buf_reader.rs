@@ -13,6 +13,7 @@ use crate::serialize::reader::*;
 /// This reader implements the [`Reader`] trait for the CXS (Compact XDR
 /// Serialization) format. It reads data from a byte slice and tracks the
 /// current position.
+#[derive(Debug)]
 pub struct BufReader<'r> {
     data: &'r [u8],
     pos: usize,

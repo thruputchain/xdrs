@@ -22,16 +22,16 @@ fn bench_codec(c: &mut Criterion) {
         let mut buf = UninitBuf::<BUFLEN>::new();
         b.iter(|| {
             buf.init(|buf| cxs::encode_into(black_box(values), buf))
-                .unwrap()
+                .unwrap();
         });
     });
 
     let id = BenchmarkId::new("decode_cxs", format!("input {cxs_size}B"));
     group.bench_with_input(id, cxs_input, |b, input| {
         b.iter(|| {
-            let output: [Value; N_VALUES] = cxs::decode(black_box(input)).unwrap();
+            let output: [Value<'_>; N_VALUES] = cxs::decode(black_box(input)).unwrap();
             black_box(output);
-        })
+        });
     });
 
     let txs_input_vec = txs::encode(&VALUES).unwrap();
@@ -45,16 +45,16 @@ fn bench_codec(c: &mut Criterion) {
         let mut buf = UninitBuf::<BUFLEN>::new();
         b.iter(|| {
             buf.init(|buf| txs::encode_into(black_box(values), buf))
-                .unwrap()
+                .unwrap();
         });
     });
 
     let id = BenchmarkId::new("decode_txs", format!("input {txs_size}B"));
     group.bench_with_input(id, txs_input, |b, input| {
         b.iter(|| {
-            let output: [Value; N_VALUES] = txs::decode(black_box(input)).unwrap();
+            let output: [Value<'_>; N_VALUES] = txs::decode(black_box(input)).unwrap();
             black_box(output);
-        })
+        });
     });
 
     group.finish();
@@ -70,23 +70,23 @@ fn bench_large_vecm_decode(c: &mut Criterion) {
     let cxs_input_vec = cxs::encode(&value).unwrap();
     let cxs_input: &[u8] = cxs_input_vec.as_ref();
     group.throughput(Throughput::Bytes(cxs_input.len() as u64));
-    let id = BenchmarkId::new("decode_cxs", format!("payload={}B", LARGE_VECM_LEN));
+    let id = BenchmarkId::new("decode_cxs", format!("payload={LARGE_VECM_LEN}B"));
     group.bench_with_input(id, cxs_input, |b, input| {
         b.iter(|| {
             let output: LargeVecM = cxs::decode(black_box(input)).unwrap();
             black_box(&output);
-        })
+        });
     });
 
     let txs_input_vec = txs::encode(&value).unwrap();
     let txs_input: &[u8] = txs_input_vec.as_ref();
     group.throughput(Throughput::Bytes(txs_input.len() as u64));
-    let id = BenchmarkId::new("decode_txs", format!("payload={}B", LARGE_VECM_LEN));
+    let id = BenchmarkId::new("decode_txs", format!("payload={LARGE_VECM_LEN}B"));
     group.bench_with_input(id, txs_input, |b, input| {
         b.iter(|| {
             let output: LargeVecM = txs::decode(black_box(input)).unwrap();
             black_box(&output);
-        })
+        });
     });
 
     group.finish();
@@ -114,7 +114,7 @@ fn bench_vecm_struct_decode(c: &mut Criterion) {
             b.iter(|| {
                 let output: VecM<Entry, { u32::MAX }> = txs::decode(black_box(input)).unwrap();
                 black_box(&output);
-            })
+            });
         });
 
         let cxs_input_vec = cxs::encode(&value).unwrap();
@@ -126,7 +126,7 @@ fn bench_vecm_struct_decode(c: &mut Criterion) {
             b.iter(|| {
                 let output: VecM<Entry, { u32::MAX }> = cxs::decode(black_box(input)).unwrap();
                 black_box(&output);
-            })
+            });
         });
     }
 
@@ -156,7 +156,7 @@ const N_VALUES: usize = 50;
 const LARGE_VECM_MAX: u32 = 1_048_576;
 const LARGE_VECM_LEN: usize = 262_144;
 
-const VALUES: [Value; N_VALUES] = [const {
+const VALUES: [Value<'_>; N_VALUES] = [const {
     Value {
         blerg: -5,
         blorg: 0xdeadbeefdeadbeefdeadbeefdeadbeef,

@@ -39,7 +39,7 @@ impl Mode {
     }
 }
 
-pub fn write_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
+pub(crate) fn write_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let attrs = InputAttrs::from_derive_input(input)?;
     attrs.check(input)?;
     // Re-bind `input` with the caller's extra where-clause predicates.
@@ -207,7 +207,7 @@ fn write_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<TokenStr
         .map(|v| payload_arm(v, input, Mode::Unchecked))
         .collect::<Result<Vec<_>>>()?;
 
-    let encoding = discriminant_encoding(input, quote! { __xdrs::XDRDiscriminant })?;
+    let encoding = discriminant_encoding(input, &quote! { __xdrs::XDRDiscriminant })?;
 
     Ok(quote! {
         impl #impl_generics __xdrs::WriteXDR for #ty_ident #ty_generics #where_clause {
@@ -382,7 +382,7 @@ fn named_field_binding(index: usize, field: &syn::Field) -> TokenStream {
 
 // ---- derive ReadXDR ------------------------------------------------------
 
-pub fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
+pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let attrs = InputAttrs::from_derive_input(input)?;
     attrs.check(input)?;
     // Re-bind `input` with the caller's extra where-clause predicates.
@@ -599,7 +599,7 @@ fn read_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<TokenStre
 
     // The switch type decides how the discriminant is read: a bool rejects
     // anything but 0 and 1 before the default arm can absorb it.
-    let encoding = discriminant_encoding(input, quote! { __xdrs::XDRDiscriminant })?;
+    let encoding = discriminant_encoding(input, &quote! { __xdrs::XDRDiscriminant })?;
     let read_discrim = quote! { let d = r.read_discriminant(#encoding)?; };
 
     Ok(quote! {

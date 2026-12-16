@@ -14,6 +14,7 @@ use crate::discrim::DiscriminantEncoding;
 ///
 /// Use [`into_bytes`](Self::into_bytes) to extract the final buffer,
 /// which panics if the writer has not filled the buffer exactly.
+#[derive(Debug)]
 pub struct ConstWriter<const N: usize> {
     buf: [u8; N],
     pos: usize,

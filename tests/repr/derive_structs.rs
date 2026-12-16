@@ -1,7 +1,7 @@
 use xdr_repr::*;
 use xdrs::*;
 
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct Bare;
 
 check_format! { derive_bare
@@ -12,19 +12,19 @@ check_format! { derive_bare
         "};"
 }
 
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct Boo {
     pub boonum: u32,
 }
 
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct Foo {
     pub num: u32,
     pub bytes: [u8; 3],
     pub boo: Boo,
 }
 
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct Garbage {
     pub weight: u32,
 }
@@ -42,7 +42,7 @@ check_format! { derive_foo
 pub mod unnamed {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct Unnamed(pub u32, pub i32);
 
     check_format! { derive
@@ -58,7 +58,7 @@ pub mod unnamed {
 pub mod test_common {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct Varry {
         pub stuff: BytesM<100>,
     }
@@ -75,7 +75,7 @@ pub mod test_common {
 pub mod custom_name {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(name = "PersonRecord")]
     pub struct Person {
         pub name: Vec<u8>,
@@ -91,7 +91,7 @@ pub mod custom_name {
         "};"
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(name = "CustomStructName")]
     pub struct CustomNamed {
         pub field1: i32,
@@ -107,7 +107,7 @@ pub mod custom_name {
         "};"
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(name = "EmptyStruct")]
     pub struct Empty;
 
@@ -123,6 +123,7 @@ pub mod custom_name {
 pub mod typedef_backed_fields {
     use super::*;
 
+    #[derive(Debug)]
     pub struct AccountId;
 
     impl HasTypeDef for AccountId {
@@ -131,7 +132,7 @@ pub mod typedef_backed_fields {
         }
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct Payment {
         pub payer: AccountId,
         pub amount: u32,
@@ -146,6 +147,7 @@ pub mod typedef_backed_fields {
             "};"
     }
 
+    #[derive(Debug)]
     pub struct WrappedBool;
 
     impl HasTypeDef for WrappedBool {
@@ -154,7 +156,7 @@ pub mod typedef_backed_fields {
         }
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct Flags {
         pub active: WrappedBool,
         pub count: i32,
@@ -197,7 +199,7 @@ pub mod tuple_fields {
     use super::*;
 
     // Test struct with a simple tuple field
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct Foo {
         pub x: (u32, u64),
     }
@@ -214,7 +216,7 @@ pub mod tuple_fields {
     }
 
     // Test struct with multiple fields including tuple
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct Bar {
         pub id: u32,
         pub coords: (i32, i32),
@@ -235,7 +237,7 @@ pub mod tuple_fields {
     }
 
     // Test struct with nested tuple
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct Nested {
         pub data: (u32, (i32, bool)),
     }
@@ -258,7 +260,7 @@ pub mod tuple_fields {
 pub mod string_fields {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct Named {
         pub label: String,
     }
@@ -275,12 +277,12 @@ pub mod string_fields {
 pub mod boxed_fields {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct Inner {
         pub value: u32,
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct BoxedNamed {
         pub inner: Box<Inner>,
     }
@@ -293,7 +295,7 @@ pub mod boxed_fields {
             "};"
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct BoxedBlob {
         pub blob: Box<BytesM<4>>,
     }
@@ -306,7 +308,7 @@ pub mod boxed_fields {
             "};"
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct BoxedText {
         pub text: Box<StringM<8>>,
     }
@@ -319,7 +321,7 @@ pub mod boxed_fields {
             "};"
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct BoxedValues {
         pub values: Box<VecM<u32, 3>>,
     }
@@ -332,7 +334,7 @@ pub mod boxed_fields {
             "};"
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct BoxedOpaqueVec {
         pub data: Box<VecM<u8, 5>>,
     }
@@ -345,7 +347,7 @@ pub mod boxed_fields {
             "};"
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct BoxedOptional {
         pub maybe: Option<Box<Inner>>,
     }
@@ -358,7 +360,7 @@ pub mod boxed_fields {
             "};"
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     pub struct BoxedOptionPrimitive {
         pub maybe: Box<Option<u32>>,
     }
@@ -374,7 +376,7 @@ pub mod boxed_fields {
 
 // A field named after a Rust keyword, as XDR allows, is declared under its
 // plain name, not as `r#type`.
-#[derive(XDR)]
+#[derive(Debug, XDR)]
 pub struct RawField {
     pub r#type: u32,
 }

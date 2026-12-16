@@ -22,6 +22,7 @@ pub(crate) trait Put {
     fn put_opaque_fixed(&mut self, bytes: &[u8]) -> WriteResult<()>;
 }
 
+#[derive(Debug)]
 pub struct TXS;
 
 /// The number of zero bytes that pad an opaque of `len` bytes to a 4-byte

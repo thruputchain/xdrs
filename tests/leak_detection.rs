@@ -33,7 +33,7 @@ mod active_counter {
     /// A type that tracks when it's created and dropped.
     /// If instances are leaked, ACTIVE_COUNT will not return to zero.
     #[derive(Debug)]
-    pub struct LeakDetector {
+    pub(crate) struct LeakDetector {
         _id: usize,
     }
 
@@ -64,23 +64,22 @@ mod active_counter {
         }
     }
 
-    pub fn reset_active_counter() {
+    pub(crate) fn reset_active_counter() {
         ACTIVE_COUNT.set(0);
     }
 
-    pub fn assert_none_active() {
+    pub(crate) fn assert_none_active() {
         let active = ACTIVE_COUNT.get();
 
         assert_eq!(
             active, 0,
-            "Memory leak detected! {} LeakDetector instances \
-            were not dropped",
-            active
+            "Memory leak detected! {active} LeakDetector instances \
+            were not dropped"
         );
     }
 
-    pub fn assert_n_active(n: usize) {
-        assert_eq!(ACTIVE_COUNT.get(), n)
+    pub(crate) fn assert_n_active(n: usize) {
+        assert_eq!(ACTIVE_COUNT.get(), n);
     }
 }
 use active_counter::*;

@@ -1,14 +1,14 @@
 use core::mem::MaybeUninit as MU;
 use xdrs::serialize::writer::WriteResult;
 
-pub struct UninitBuf<const N: usize> {
+pub(crate) struct UninitBuf<const N: usize> {
     buf: [MU<u8>; N],
     valid_len: usize,
 }
 
 impl<const N: usize> UninitBuf<N> {
     /// Create an uninitialized buffer with byte-length `N`
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             buf: [MU::uninit(); N],
             valid_len: 0,
@@ -17,7 +17,7 @@ impl<const N: usize> UninitBuf<N> {
 
     /// Initialize some prefix of the buffer, reporting
     /// how many bytes were initialized
-    pub fn init<F>(&mut self, f: F) -> WriteResult<()>
+    pub(crate) fn init<F>(&mut self, f: F) -> WriteResult<()>
     where
         F: Fn(&mut [MU<u8>]) -> WriteResult<usize>,
     {
@@ -32,7 +32,7 @@ impl<const N: usize> UninitBuf<N> {
     /// The function most-recently passed to init, if any,
     /// must have initialized the buffer prefix it claimed to.
     #[allow(dead_code)]
-    pub unsafe fn assume_init(&self) -> &[u8] {
+    pub(crate) unsafe fn assume_init(&self) -> &[u8] {
         unsafe { self.buf[..self.valid_len].assume_init_ref() }
     }
 }

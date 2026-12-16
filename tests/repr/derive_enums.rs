@@ -4,7 +4,7 @@ use xdrs::*;
 pub mod unit_only_enum {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum UnitOnly {
         Alpha = 1,
@@ -26,7 +26,7 @@ pub mod unit_only_enum {
 pub mod fieldless_enum {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum Fieldless {
         Tuple(),
@@ -49,7 +49,7 @@ pub mod fieldless_enum {
 pub mod separate_discriminant {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum Status {
         Ok = 0,
@@ -65,7 +65,7 @@ pub mod separate_discriminant {
             "};"
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(discriminant = "Status", discrim_var = "stat")]
     #[repr(i32)]
     pub enum Message {
@@ -113,7 +113,7 @@ pub mod wrong_discriminant {
 pub mod enum_with_data {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum Data {
         Alpha { n: u32, okay: bool } = 1,
@@ -183,7 +183,7 @@ pub mod fieldless_with_default {
 pub mod enum_with_default {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum EnumWithDefault {
         Alpha {
@@ -221,7 +221,7 @@ pub mod enum_with_default {
 pub mod default_only {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum CatchAll {
         #[xdr(default_variant)]
@@ -246,7 +246,7 @@ pub mod default_only {
 pub mod default_with_payload {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum DefaultPayload {
         Alpha {
@@ -286,7 +286,7 @@ pub mod default_with_payload {
 pub mod implicit_unit {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum ImplicitUnit {
         Alpha,
@@ -309,7 +309,7 @@ pub mod implicit_unit {
 pub mod enum_implicit {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum Implicit {
         Alpha { n: u32, okay: bool },
@@ -345,7 +345,7 @@ pub mod enum_implicit {
 pub mod unnamed_fields {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum Unnamed {
         Beta(i32),
@@ -399,7 +399,7 @@ pub mod mixed {
 pub mod empty_variants {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum EmptyVariants {
         Alpha { a: u32 } = 1,
@@ -436,7 +436,7 @@ pub mod empty_variants {
 pub mod multi_field_tuple {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum MultiTuple {
         Data(u32, u64) = 0,
@@ -468,7 +468,7 @@ pub mod multi_field_tuple {
 pub mod custom_name {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(name = "StatusEnum")]
     #[repr(i32)]
     pub enum Status {
@@ -485,7 +485,7 @@ pub mod custom_name {
         "};"
     }
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[xdr(name = "ResponseUnion")]
     #[repr(i32)]
     pub enum Response {
@@ -515,7 +515,7 @@ pub mod custom_name {
 pub mod default_tuple_payload {
     use super::*;
 
-    #[derive(XDR)]
+    #[derive(Debug, XDR)]
     #[repr(i32)]
     pub enum DefaultTuplePayload {
         Alpha {

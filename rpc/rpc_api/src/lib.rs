@@ -83,10 +83,7 @@ pub struct ProgVers {
     vers: u32,
 }
 
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "public API of the RPC boundary crate: a receiver changes only with a release of its own"
-)]
+#[allow(clippy::trivially_copy_pass_by_ref)]
 impl ProgVers {
     /// Create a new program/version pair.
     pub const fn new(prog: u32, vers: u32) -> Self {

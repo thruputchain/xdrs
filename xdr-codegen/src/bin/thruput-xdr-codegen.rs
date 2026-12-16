@@ -3,6 +3,9 @@
 //! Accepts the options `x23c --rust` does, so it can replace it in build
 //! scripts.
 
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
