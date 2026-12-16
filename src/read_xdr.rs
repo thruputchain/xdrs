@@ -429,7 +429,7 @@ where
         core::mem::forget(guard);
 
         // SAFETY: all elements have been initialized
-        let arr = unsafe { mu::array_assume_init(&arr) };
+        let arr = unsafe { mu::array_assume_init(arr) };
 
         Ok(arr)
     }
@@ -500,7 +500,7 @@ impl<'r, const N: usize> ReadXDR<'r> for [u8; N] {
         r.read_opaque_fixed_into(&mut arr, N as u32)?;
 
         // SAFETY: read_opaque_fixed_into initialized all N elements.
-        let arr = unsafe { mu::array_assume_init(&arr) };
+        let arr = unsafe { mu::array_assume_init(arr) };
 
         Ok(arr)
     }
