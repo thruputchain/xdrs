@@ -393,6 +393,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn try_read_record_grows_receive_buffer_with_the_body() {
+        let (mut read, mut peer) = record_pair(8).await;
+        read.max_message_size = 1 << 30;
+        let payload = vec![7; 100_000];
+        let bytes = record(&payload);
+        peer.write_all(&bytes[..1000]).await.unwrap();
+        read.readable().await.unwrap();
+        assert!(matches!(
+            read.try_read_record().unwrap(),
+            TryRecord::WouldBlock
+        ));
+        assert!(read.buf.len() <= 4096, "{}", read.buf.len());
+        let writer = tokio::spawn(async move { peer.write_all(&bytes[1000..]).await });
+        loop {
+            match read.try_read_record().unwrap() {
+                TryRecord::Ready(received) => {
+                    assert_eq!(received, payload);
+                    break;
+                }
+                TryRecord::WouldBlock => read.readable().await.unwrap(),
+                TryRecord::Invalid => panic!("invalid record"),
+            }
+        }
+        writer.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
     async fn configure_stream_sets_nodelay_and_keepalive_on_both_ends() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (client, server) = tokio::join!(
