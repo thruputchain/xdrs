@@ -277,5 +277,7 @@ case FALSE:
 program signed {
   version signed_v1 {
     Ruling submit_signed(SignedRequest, unsigned int) = 1;
+    // ForeignSigned is untrusted, but defined outside this file.
+    bool check_foreign(ForeignSigned) = 2;
   } = 1;
 } = 0x20000004;

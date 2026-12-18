@@ -11,6 +11,10 @@
 //! - `P_V_Client`, with an async method per procedure that encodes the
 //!   arguments, sends the call and decodes the reply. Scalar arguments go
 //!   by value; others are borrowed as anything that encodes like them.
+//!
+//! A non-scalar value that a side decodes, a handler's argument or a
+//! client's result, is typed `xdrs::Decoded<T>`, which is `xdrs::Untrusted<T>`
+//! for a type derived with `#[xdr(untrusted)]` and `T` for any other.
 
 use std::collections::HashSet;
 
@@ -77,17 +81,18 @@ impl Gen<'_> {
                 .iter()
                 .map(|t| self.type_spec(t, "", proc.name.span, Default::default()))
                 .collect();
-            // The server decodes the arguments and the client the result, so
-            // there an untrusted type comes wrapped. Where a side encodes, it
-            // takes anything that encodes like the type, as for any other.
+            // The server decodes the arguments and the client the result, as
+            // `xdrs::Decoded<T>`: `T`, or `Untrusted<T>` for a type derived with
+            // `#[xdr(untrusted)]`, in whichever file it is defined. Where a
+            // side encodes, it takes anything that encodes like `T`.
             let server_args: Vec<TokenStream> = proc
                 .args
                 .iter()
                 .zip(&args)
-                .map(|(t, rust)| self.wrap_untrusted(t, rust))
+                .map(|(t, rust)| decoded(t, rust))
                 .collect();
             let client_result = match &proc.result {
-                Some(t) => self.wrap_untrusted(t, &result),
+                Some(t) => decoded(t, &result),
                 None => result.clone(),
             };
             let arg_names: Vec<_> = (0..args.len()).map(|i| format_ident!("arg{i}")).collect();
@@ -227,16 +232,13 @@ impl Gen<'_> {
     }
 }
 
-impl Gen<'_> {
-    /// `xdrs::Untrusted<RUST>` if `t` is one of the file's untrusted types,
-    /// or else `rust`.
-    fn wrap_untrusted(&self, t: &TypeSpec, rust: &TokenStream) -> TokenStream {
-        match t {
-            TypeSpec::Named(i) if self.untrusted.contains(&i.name) => {
-                quote! { xdrs::Untrusted<#rust> }
-            }
-            _ => rust.clone(),
-        }
+/// What a decoder yields for `t`, whose Rust type is `rust`: the scalar
+/// itself, or else `xdrs::Decoded<RUST>`.
+fn decoded(t: &TypeSpec, rust: &TokenStream) -> TokenStream {
+    if is_scalar(t) {
+        rust.clone()
+    } else {
+        quote! { xdrs::Decoded<#rust> }
     }
 }
 

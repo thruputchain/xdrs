@@ -73,6 +73,27 @@ impl<T: WriteXDR> WriteXDR for Untrusted<T> {
 /// can be relayed without validating it.
 impl<X: ?Sized, T: EncodesAs<X>> EncodesAs<X> for Untrusted<T> {}
 
+/// What decoding a `T` off the wire gives: `T` itself, or `Untrusted<T>` for
+/// a type derived with `#[xdr(untrusted)]`.
+///
+/// Generated RPC code names decoded values as [`Decoded<T>`], so a procedure
+/// that takes an untrusted type gets it wrapped wherever the type is
+/// defined, without the code generator knowing which types are untrusted.
+/// Every type that implements `ReadXDR` for all lifetimes has
+/// `Decoded = Self`; the derive gives an untrusted type
+/// `Decoded = Untrusted<Self>`.
+pub trait FromWire {
+    /// The type a decoder yields for `Self`.
+    type Decoded;
+}
+
+impl<T: for<'r> ReadXDR<'r>> FromWire for T {
+    type Decoded = T;
+}
+
+/// What decoding a `T` off the wire gives; see [`FromWire`].
+pub type Decoded<T> = <T as FromWire>::Decoded;
+
 /// The reader `#[derive(ReadXDR)] #[xdr(untrusted)]` implements in place of
 /// `ReadXDR`. Its methods are `ReadXDR`'s.
 #[doc(hidden)]

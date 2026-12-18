@@ -104,3 +104,29 @@ fn union_decodes_only_through_validate() {
 fn bad_bytes_are_still_rejected_at_decode() {
     assert!(txs::decode::<Untrusted<Reply>>(&[0, 0, 0, 2]).is_err());
 }
+
+#[test]
+fn decoded_names_the_wrapped_type_for_untrusted_types_only() {
+    fn same<A: 'static, B: 'static>() -> bool {
+        core::any::TypeId::of::<A>() == core::any::TypeId::of::<B>()
+    }
+    assert!(same::<xdrs::Decoded<Envelope>, Untrusted<Envelope>>());
+    assert!(same::<xdrs::Decoded<Reply>, Untrusted<Reply>>());
+    assert!(same::<xdrs::Decoded<u32>, u32>());
+    assert!(same::<xdrs::Decoded<BytesM<64>>, BytesM<64>>());
+
+    // A decoder can be written against `Decoded<T>` for any `T`.
+    fn decode<T: xdrs::FromWire>(bytes: &[u8]) -> xdrs::Decoded<T>
+    where
+        xdrs::Decoded<T>: for<'r> ReadXDR<'r>,
+    {
+        txs::decode(bytes).unwrap()
+    }
+    let bytes = txs::encode(&envelope(7, *b"key7")).unwrap();
+    let u: Untrusted<Envelope> = decode::<Envelope>(&bytes);
+    assert_eq!(
+        u.validate(&Keys(vec![(7, *b"key7")])),
+        Ok(envelope(7, *b"key7"))
+    );
+    assert_eq!(decode::<u32>(&[0, 0, 0, 5]), 5);
+}

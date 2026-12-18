@@ -1081,21 +1081,21 @@ pub trait check_check_v1: Send + Sync {
     > + Send;
     fn submit(
         &self,
-        arg0: TxBatch,
+        arg0: xdrs::Decoded<TxBatch>,
         arg1: bool,
     ) -> impl ::core::future::Future<
         Output = Result<impl xdrs::EncodesAs<Outcome>, ::thruput_rpc_api::ProgramError>,
     > + Send;
     fn credit(
         &self,
-        arg0: Amount,
-        arg1: Tx,
+        arg0: xdrs::Decoded<Amount>,
+        arg1: xdrs::Decoded<Tx>,
     ) -> impl ::core::future::Future<
         Output = Result<impl xdrs::EncodesAs<Receipt>, ::thruput_rpc_api::ProgramError>,
     > + Send;
     fn verify(
         &self,
-        arg0: Hash,
+        arg0: xdrs::Decoded<Hash>,
     ) -> impl ::core::future::Future<
         Output = Result<impl xdrs::EncodesAs<bool>, ::thruput_rpc_api::ProgramError>,
     > + Send;
@@ -1106,14 +1106,14 @@ pub trait check_check_v1: Send + Sync {
     > + Send;
     fn scale(
         &self,
-        arg0: T,
+        arg0: xdrs::Decoded<T>,
     ) -> impl ::core::future::Future<
         Output = Result<impl xdrs::EncodesAs<T>, ::thruput_rpc_api::ProgramError>,
     > + Send;
     fn ratio(
         &self,
         arg0: f32,
-        arg1: Reading,
+        arg1: xdrs::Decoded<Reading>,
     ) -> impl ::core::future::Future<
         Output = Result<impl xdrs::EncodesAs<f64>, ::thruput_rpc_api::ProgramError>,
     > + Send;
@@ -1168,7 +1168,7 @@ for check_check_v1_Dispatcher<__Handler> {
             }
             // submit
             2 => {
-                let args: (TxBatch, bool) = xdrs::txs::decode(data)
+                let args: (xdrs::Decoded<TxBatch>, bool) = xdrs::txs::decode(data)
                     .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
                 let res = self
                     .inner
@@ -1180,7 +1180,9 @@ for check_check_v1_Dispatcher<__Handler> {
             }
             // credit
             3 => {
-                let args: (Amount, Tx) = xdrs::txs::decode(data)
+                let args: (xdrs::Decoded<Amount>, xdrs::Decoded<Tx>) = xdrs::txs::decode(
+                        data,
+                    )
                     .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
                 let res = self
                     .inner
@@ -1192,7 +1194,7 @@ for check_check_v1_Dispatcher<__Handler> {
             }
             // verify
             4 => {
-                let args: (Hash,) = xdrs::txs::decode(data)
+                let args: (xdrs::Decoded<Hash>,) = xdrs::txs::decode(data)
                     .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
                 let res = self
                     .inner
@@ -1216,7 +1218,7 @@ for check_check_v1_Dispatcher<__Handler> {
             }
             // scale
             6 => {
-                let args: (T,) = xdrs::txs::decode(data)
+                let args: (xdrs::Decoded<T>,) = xdrs::txs::decode(data)
                     .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
                 let res = self
                     .inner
@@ -1228,7 +1230,7 @@ for check_check_v1_Dispatcher<__Handler> {
             }
             // ratio
             7 => {
-                let args: (f32, Reading) = xdrs::txs::decode(data)
+                let args: (f32, xdrs::Decoded<Reading>) = xdrs::txs::decode(data)
                     .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
                 let res = self
                     .inner
@@ -1325,7 +1327,7 @@ impl check_check_v1_Client {
         &self,
         arg0: &(impl xdrs::EncodesAs<TxBatch> + ?Sized),
         arg1: bool,
-    ) -> Result<Outcome, ::thruput_rpc_api::RpcError> {
+    ) -> Result<xdrs::Decoded<Outcome>, ::thruput_rpc_api::RpcError> {
         let mut call = self.handle.call_buf();
         call.append_with(|buf| {
                 let mut w = xdrs::txs::buf_writer::BufWriter::from(
@@ -1358,7 +1360,7 @@ impl check_check_v1_Client {
         &self,
         arg0: &(impl xdrs::EncodesAs<Amount> + ?Sized),
         arg1: &(impl xdrs::EncodesAs<Tx> + ?Sized),
-    ) -> Result<Receipt, ::thruput_rpc_api::RpcError> {
+    ) -> Result<xdrs::Decoded<Receipt>, ::thruput_rpc_api::RpcError> {
         let mut call = self.handle.call_buf();
         call.append_with(|buf| {
                 let mut w = xdrs::txs::buf_writer::BufWriter::from(
@@ -1419,7 +1421,9 @@ impl check_check_v1_Client {
     // this method's future along with `out` and `decode`. Once that is
     // polled it is pinned, so neither can be freed without the call future
     // being dropped first. Decoding never blocks.
-    pub async fn pending(&self) -> Result<TxBatch, ::thruput_rpc_api::RpcError> {
+    pub async fn pending(
+        &self,
+    ) -> Result<xdrs::Decoded<TxBatch>, ::thruput_rpc_api::RpcError> {
         let mut call = self.handle.call_buf();
         call.append_with(|buf| {
                 let mut w = xdrs::txs::buf_writer::BufWriter::from(
@@ -1451,7 +1455,7 @@ impl check_check_v1_Client {
     pub async fn scale(
         &self,
         arg0: &(impl xdrs::EncodesAs<T> + ?Sized),
-    ) -> Result<T, ::thruput_rpc_api::RpcError> {
+    ) -> Result<xdrs::Decoded<T>, ::thruput_rpc_api::RpcError> {
         let mut call = self.handle.call_buf();
         call.append_with(|buf| {
                 let mut w = xdrs::txs::buf_writer::BufWriter::from(
@@ -1570,10 +1574,17 @@ impl Ruling {
 pub trait signed_signed_v1: Send + Sync {
     fn submit_signed(
         &self,
-        arg0: xdrs::Untrusted<SignedRequest>,
+        arg0: xdrs::Decoded<SignedRequest>,
         arg1: u32,
     ) -> impl ::core::future::Future<
         Output = Result<impl xdrs::EncodesAs<Ruling>, ::thruput_rpc_api::ProgramError>,
+    > + Send;
+    // ForeignSigned is untrusted, but defined outside this file.
+    fn check_foreign(
+        &self,
+        arg0: xdrs::Decoded<ForeignSigned>,
+    ) -> impl ::core::future::Future<
+        Output = Result<impl xdrs::EncodesAs<bool>, ::thruput_rpc_api::ProgramError>,
     > + Send;
 }
 
@@ -1602,11 +1613,23 @@ for signed_signed_v1_Dispatcher<__Handler> {
         match proc {
             // submit_signed
             1 => {
-                let args: (xdrs::Untrusted<SignedRequest>, u32) = xdrs::txs::decode(data)
+                let args: (xdrs::Decoded<SignedRequest>, u32) = xdrs::txs::decode(data)
                     .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
                 let res = self
                     .inner
                     .submit_signed(args.0, args.1)
+                    .await
+                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                xdrs::txs::encode(&res)
+                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+            }
+            // check_foreign
+            2 => {
+                let args: (xdrs::Decoded<ForeignSigned>,) = xdrs::txs::decode(data)
+                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                let res = self
+                    .inner
+                    .check_foreign(args.0)
                     .await
                     .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
                 xdrs::txs::encode(&res)
@@ -1637,7 +1660,7 @@ impl signed_signed_v1_Client {
         &self,
         arg0: &(impl xdrs::EncodesAs<SignedRequest> + ?Sized),
         arg1: u32,
-    ) -> Result<xdrs::Untrusted<Ruling>, ::thruput_rpc_api::RpcError> {
+    ) -> Result<xdrs::Decoded<Ruling>, ::thruput_rpc_api::RpcError> {
         let mut call = self.handle.call_buf();
         call.append_with(|buf| {
                 let mut w = xdrs::txs::buf_writer::BufWriter::from(
@@ -1659,6 +1682,38 @@ impl signed_signed_v1_Client {
             Ok(())
         };
         unsafe { self.handle.send_call_decoded(Self::prog_vers(), 1, call, &mut decode) }
+            .await?;
+        out.ok_or(::thruput_rpc_api::RpcError::SystemError)
+    }
+    // SAFETY: the call future is awaited within this method, so it lives in
+    // this method's future along with `out` and `decode`. Once that is
+    // polled it is pinned, so neither can be freed without the call future
+    // being dropped first. Decoding never blocks.
+    pub async fn check_foreign(
+        &self,
+        arg0: &(impl xdrs::EncodesAs<ForeignSigned> + ?Sized),
+    ) -> Result<bool, ::thruput_rpc_api::RpcError> {
+        let mut call = self.handle.call_buf();
+        call.append_with(|buf| {
+                let mut w = xdrs::txs::buf_writer::BufWriter::from(
+                    ::core::mem::take(buf),
+                );
+                let r = xdrs::write_xdr(&(arg0), &mut w);
+                *buf = w.into();
+                r
+            })
+            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+        let mut out = ::core::option::Option::None;
+        let mut decode = |
+            reply: &[u8],
+        | -> ::core::result::Result<(), ::thruput_rpc_api::RpcError> {
+            out = ::core::option::Option::Some(
+                xdrs::txs::decode(reply)
+                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?,
+            );
+            Ok(())
+        };
+        unsafe { self.handle.send_call_decoded(Self::prog_vers(), 2, call, &mut decode) }
             .await?;
         out.ok_or(::thruput_rpc_api::RpcError::SystemError)
     }

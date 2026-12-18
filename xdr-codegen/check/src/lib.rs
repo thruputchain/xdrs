@@ -778,6 +778,31 @@ impl xdrs::Validate<Tx> for Ruling {
     }
 }
 
+/// Defined outside check.x, as a type from another `.x` file is, so the
+/// generator does not know it is untrusted. The handler still gets it
+/// wrapped, through `xdrs::Decoded`:
+///
+/// ```compile_fail,E0277
+/// let _: thruput_xdrc_check::ForeignSigned = xdrs::txs::decode(&[0; 8]).unwrap();
+/// ```
+#[derive(Clone, Debug, PartialEq, xdrs::ReadXDR, xdrs::WriteXDR)]
+#[xdr(untrusted)]
+pub struct ForeignSigned {
+    pub signer: u32,
+    pub signature: [u8; 4],
+}
+
+impl xdrs::Validate<SignedServer> for ForeignSigned {
+    type Error = &'static str;
+    fn validate(&self, server: &SignedServer) -> Result<(), &'static str> {
+        server
+            .keys
+            .contains(&(self.signer, self.signature))
+            .then_some(())
+            .ok_or("bad signature")
+    }
+}
+
 #[allow(refining_impl_trait)]
 impl signed_signed_v1 for SignedServer {
     async fn submit_signed(
@@ -791,6 +816,13 @@ impl signed_signed_v1 for SignedServer {
             },
             _ => Ruling::FALSE,
         })
+    }
+
+    async fn check_foreign(
+        &self,
+        signed: xdrs::Untrusted<ForeignSigned>,
+    ) -> Result<bool, ProgramError> {
+        Ok(signed.validate(self).is_ok())
     }
 }
 
@@ -881,6 +913,23 @@ mod untrusted {
                 ruling.validate(&other),
                 Err("ruling for another transaction")
             );
+        });
+    }
+
+    #[test]
+    fn untrusted_types_from_other_files_are_wrapped_too() {
+        let client = client();
+        block_on(async {
+            let good = ForeignSigned {
+                signer: 7,
+                signature: *b"key7",
+            };
+            assert!(client.check_foreign(&good).await.unwrap());
+            let bad = ForeignSigned {
+                signer: 7,
+                signature: *b"nope",
+            };
+            assert!(!client.check_foreign(&bad).await.unwrap());
         });
     }
 }

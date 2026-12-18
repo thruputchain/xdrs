@@ -385,9 +385,20 @@ fn named_field_binding(index: usize, field: &syn::Field) -> TokenStream {
 pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let attrs = InputAttrs::from_derive_input(input)?;
     attrs.check(input)?;
+    let krate = attrs.crate_path();
+    // An untrusted type decodes as `Untrusted<Self>`, which generated code
+    // names as `Decoded<Self>`.
+    let from_wire = attrs.untrusted.then(|| {
+        let ty_ident = &input.ident;
+        let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+        quote! {
+            impl #impl_generics #krate::untrusted::FromWire for #ty_ident #ty_generics #where_clause {
+                type Decoded = #krate::untrusted::Untrusted<Self>;
+            }
+        }
+    });
     // Re-bind `input` with the caller's extra where-clause predicates.
     let input = &with_bound(input, &attrs.bound.read);
-    let krate = attrs.crate_path();
     let impls = read_data(input, &attrs)?;
 
     // An untrusted type implements the same methods under another trait,
@@ -408,6 +419,7 @@ pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
             }
 
             #impls
+            #from_wire
         };
     })
 }

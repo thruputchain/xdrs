@@ -164,7 +164,8 @@ pub(crate) struct Gen<'o> {
     aliases: HashMap<String, TypeSpec>,
     /// The members of the file's named enums, each with its enum's name.
     members: HashMap<String, Ident>,
-    /// The file's structs and unions marked `#[rust(untrusted)]`.
+    /// The file's structs and unions marked `#[rust(untrusted)]`, which its
+    /// fields, arms and typedefs cannot hold.
     untrusted: HashSet<String>,
     /// Top-level Rust items, each printed separately.
     items: Vec<TokenStream>,

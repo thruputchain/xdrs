@@ -37,7 +37,7 @@ pub(crate) struct Markers {
     /// `#[doc(hidden)]`: hide the item from rustdoc.
     pub(crate) doc_hidden: bool,
     /// `#[rust(untrusted)]` on a struct or union: only `Untrusted<Self>`
-    /// decodes, and procedures take or return it wrapped where they decode it.
+    /// decodes, which is what procedures that decode it take or return.
     pub(crate) untrusted: bool,
 }
 
