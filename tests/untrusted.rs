@@ -209,3 +209,19 @@ fn a_held_value_is_checked_in_place() {
     };
     assert_eq!(forged.envelope.validate_ref(&keys), Err("bad signature"));
 }
+
+#[test]
+fn untrusted_types_stand_in_for_their_wrappers_on_the_encode_side() {
+    // What a typedef or field marked untrusted takes when sent or returned.
+    fn stands_in<X: ?Sized, T: xdrs::EncodesAs<X> + ?Sized>(_: &T) {}
+    let e = envelope(7, *b"key7");
+    stands_in::<Untrusted<Envelope>, _>(&e);
+    stands_in::<Untrusted<Envelope>, _>(&Untrusted::new(e.clone()));
+    stands_in::<xdrs::VecM<Untrusted<Envelope>, 4>, _>(&[Untrusted::new(e.clone())][..]);
+    stands_in::<xdrs::VecM<Untrusted<Envelope>, 4>, _>(&[e.clone()][..]);
+    // And the bytes agree.
+    assert_eq!(
+        txs::encode(&e).unwrap(),
+        txs::encode(&Untrusted::new(e)).unwrap()
+    );
+}

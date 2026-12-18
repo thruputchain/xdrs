@@ -388,6 +388,14 @@ impl signed_signed_v1 for SignedServer {
             + usize::from(batch.foreign.validate(self).is_ok());
         Ok(valid as u32)
     }
+
+    async fn echo_signed(
+        &self,
+        signed: xdrs::Untrusted<SignedRequest>,
+    ) -> Result<SignedAlias, ProgramError> {
+        // Relayed as it is: a handler can reply with an unchecked value.
+        Ok(signed)
+    }
 }
 
 #[cfg(test)]
@@ -989,6 +997,22 @@ mod untrusted {
                 )
                 .unwrap()
             );
+        });
+    }
+
+    #[test]
+    fn a_marked_alias_goes_both_ways() {
+        let client = client();
+        block_on(async {
+            let keys = SignedServer {
+                keys: vec![(7, *b"key7")],
+            };
+            // Sent as the bare type, and as an unchecked one.
+            let back = client.echo_signed(&request(7, *b"key7")).await.unwrap();
+            assert_eq!(back.validate(&keys), Ok(request(7, *b"key7")));
+            let relayed = xdrs::Untrusted::new(request(7, *b"nope"));
+            let back = client.echo_signed(&relayed).await.unwrap();
+            assert_eq!(back.validate(&keys), Err("bad signature"));
         });
     }
 

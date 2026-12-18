@@ -73,6 +73,23 @@ fn rejects_misplaced_untrusted() {
 }
 
 #[test]
+fn const_writers_cannot_hold_untrusted_fields() {
+    const NO_CONST: &str = "a type marked `#[rust(ConstWriteXDR)]` cannot hold a field marked \
+                            `#[rust(untrusted)]`: `Untrusted<T>` has no const writer";
+    assert_eq!(
+        error("// #[rust(ConstWriteXDR)]\nstruct S {\n  Foreign f; // #[rust(untrusted)]\n};\n"),
+        format!("t.x:3:3: error: {NO_CONST}\n")
+    );
+    assert_eq!(
+        error(
+            "// #[rust(ConstWriteXDR)]\nunion U switch (int k) {\ncase 0:\n  \
+             Foreign f; // #[rust(untrusted)]\ndefault:\n  void;\n};\n"
+        ),
+        format!("t.x:4:3: error: {NO_CONST}\n")
+    );
+}
+
+#[test]
 fn untrusted_fields_arms_and_typedefs_are_wrapped() {
     let out = rust(
         "// #[rust(untrusted)]\nstruct U { int a; };\n\

@@ -1584,6 +1584,9 @@ pub struct SignedBatch {
 
 pub type SignedRequests = VecM<xdrs::Untrusted<SignedRequest>>;
 
+// A plain alias of an untrusted type, which a procedure takes and returns.
+pub type SignedAlias = xdrs::Untrusted<SignedRequest>;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(ReadXDR, WriteXDR, ConstXDRSize)]
@@ -1651,6 +1654,16 @@ pub trait signed_signed_v1: Send + Sync {
     ) -> impl ::core::future::Future<
         Output = Result<impl xdrs::EncodesAs<u32>, ::thruput_rpc_api::ProgramError>,
     > + Send;
+    // Sends the request back as it came, unchecked.
+    fn echo_signed(
+        &self,
+        arg0: xdrs::Decoded<SignedAlias>,
+    ) -> impl ::core::future::Future<
+        Output = Result<
+            impl xdrs::EncodesAs<SignedAlias>,
+            ::thruput_rpc_api::ProgramError,
+        >,
+    > + Send;
 }
 
 #[allow(non_camel_case_types)]
@@ -1711,6 +1724,18 @@ for signed_signed_v1_Dispatcher<__Handler> {
                 let res = self
                     .inner
                     .count_valid(args.0, args.1, args.2)
+                    .await
+                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                xdrs::txs::encode(&res)
+                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+            }
+            // echo_signed
+            4 => {
+                let args: (xdrs::Decoded<SignedAlias>,) = xdrs::txs::decode(data)
+                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                let res = self
+                    .inner
+                    .echo_signed(args.0)
                     .await
                     .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
                 xdrs::txs::encode(&res)
@@ -1829,6 +1854,38 @@ impl signed_signed_v1_Client {
             Ok(())
         };
         unsafe { self.handle.send_call_decoded(Self::prog_vers(), 3, call, &mut decode) }
+            .await?;
+        out.ok_or(::thruput_rpc_api::RpcError::SystemError)
+    }
+    // SAFETY: the call future is awaited within this method, so it lives in
+    // this method's future along with `out` and `decode`. Once that is
+    // polled it is pinned, so neither can be freed without the call future
+    // being dropped first. Decoding never blocks.
+    pub async fn echo_signed(
+        &self,
+        arg0: &(impl xdrs::EncodesAs<SignedAlias> + ?Sized),
+    ) -> Result<xdrs::Decoded<SignedAlias>, ::thruput_rpc_api::RpcError> {
+        let mut call = self.handle.call_buf();
+        call.append_with(|buf| {
+                let mut w = xdrs::txs::buf_writer::BufWriter::from(
+                    ::core::mem::take(buf),
+                );
+                let r = xdrs::write_xdr(&(arg0), &mut w);
+                *buf = w.into();
+                r
+            })
+            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+        let mut out = ::core::option::Option::None;
+        let mut decode = |
+            reply: &[u8],
+        | -> ::core::result::Result<(), ::thruput_rpc_api::RpcError> {
+            out = ::core::option::Option::Some(
+                xdrs::txs::decode(reply)
+                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?,
+            );
+            Ok(())
+        };
+        unsafe { self.handle.send_call_decoded(Self::prog_vers(), 4, call, &mut decode) }
             .await?;
         out.ok_or(::thruput_rpc_api::RpcError::SystemError)
     }

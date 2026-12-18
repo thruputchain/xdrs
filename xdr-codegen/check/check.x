@@ -285,6 +285,9 @@ struct SignedBatch {
 
 typedef SignedRequest SignedRequests<>; // #[rust(untrusted)]
 
+// A plain alias of an untrusted type, which a procedure takes and returns.
+typedef SignedRequest SignedAlias; // #[rust(untrusted)]
+
 union Relayed switch (int kind) {
 case 0:
   SignedRequest request; // #[rust(untrusted)]
@@ -299,5 +302,7 @@ program signed {
     bool check_foreign(ForeignSigned) = 2;
     // How many of the batch's requests, and of the others, pass their checks.
     unsigned int count_valid(SignedBatch, SignedRequests, Relayed) = 3;
+    // Sends the request back as it came, unchecked.
+    SignedAlias echo_signed(SignedAlias) = 4;
   } = 1;
 } = 0x20000004;

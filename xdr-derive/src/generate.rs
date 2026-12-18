@@ -47,6 +47,19 @@ pub(crate) fn write_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let krate = attrs.crate_path();
     let impls = write_data(input, &attrs)?;
     let encodes_as = encodes_as_self(input);
+    // An untrusted type encodes as `Untrusted<Self>` does, so it stands in for
+    // it too. With the forwarding impl on `Untrusted`, that also makes
+    // `Untrusted<Self>` and `[Self]`/`[Untrusted<Self>]` stand in for
+    // `Untrusted<Self>` and its vectors: what a typedef or field marked
+    // untrusted takes on the encode side.
+    let encodes_as_untrusted = attrs.untrusted.then(|| {
+        let ty_ident = &input.ident;
+        let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+        quote! {
+            impl #impl_generics __xdrs::EncodesAs<#krate::untrusted::Untrusted<#ty_ident #ty_generics>>
+                for #ty_ident #ty_generics #where_clause {}
+        }
+    });
 
     Ok(quote! {
         const _: () = {
@@ -59,6 +72,7 @@ pub(crate) fn write_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
 
             #impls
             #encodes_as
+            #encodes_as_untrusted
         };
     })
 }

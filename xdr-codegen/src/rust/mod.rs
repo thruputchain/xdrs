@@ -675,6 +675,24 @@ impl Gen<'_> {
         }
     }
 
+    /// Rejects an untrusted field in a type marked `#[rust(ConstWriteXDR)]`:
+    /// the derived const writer calls each field's own const methods, which
+    /// `Untrusted<T>` cannot forward to.
+    pub(super) fn no_untrusted_const_writer(
+        &mut self,
+        markers: Markers,
+        field: &Comment,
+        span: Span,
+    ) {
+        if markers.const_write_xdr && field.markers.untrusted {
+            self.error(
+                span,
+                "a type marked `#[rust(ConstWriteXDR)]` cannot hold a field marked \
+                 `#[rust(untrusted)]`: `Untrusted<T>` has no const writer",
+            );
+        }
+    }
+
     /// Rejects `#[rust(untrusted)]` on a declaration with no struct or union
     /// type to wrap.
     fn untrusted_needs_named_type(&mut self, span: Span) {
@@ -962,6 +980,7 @@ impl Gen<'_> {
                 continue;
             };
             self.no_private_inner(&field_comment, decl.name.span);
+            self.no_untrusted_const_writer(markers, &field_comment, member.span);
             let inline_name = format!("{name}_{}", decl.name.name);
             let ty = self.decl_type(
                 &decl.ty,
