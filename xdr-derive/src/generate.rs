@@ -575,7 +575,9 @@ fn read_struct_in_place(
     // Use a hint: forcing large nested structs to inline can slow the
     // element-decoding loops. Small structs still benefit from inlining.
     Ok(quote! {
-        #[allow(unsafe_code)]
+        // Allowed for the caller's benefit: downstream crates can't edit
+        // generated code.
+        #[allow(unsafe_code, clippy::mem_forget)]
         #[cfg_attr(not(target_arch = "riscv32"), inline)]
         fn read_xdr_in_place<'__xdrs_s, __R: __xdrs::Reader<'_r>>(
             r: &mut __R,
