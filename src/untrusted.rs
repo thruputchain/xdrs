@@ -5,6 +5,10 @@
 //! `ReadXDR` impl of its own: only [`Untrusted<T>`] decodes, and the `T`
 //! comes out only through [`Untrusted::validate`]. The encoding is
 //! unchanged, since `Untrusted<T>` writes exactly the bytes `T` does.
+//!
+//! The check covers XDR decoding only: serde's `Deserialize`, where a type
+//! derives it, still yields a bare `T`, which suits JSON a node reads from
+//! its own files and nothing received from a peer.
 
 use crate::encodes_as::EncodesAs;
 use crate::read_xdr::{Init, ReadXDR, Slot};
