@@ -284,16 +284,19 @@ typedef BristleconeEnvelope BristleconeEnvelopes<>; // #[rust(untrusted)]
 
 gives `envelope: xdrs::Untrusted<BristleconeEnvelope>` and
 `VecM<xdrs::Untrusted<BristleconeEnvelope>>`; an optional or fixed-array
-declaration wraps its element the same way. The marker on the field is
-needed because the generator sees only the file it compiles, and the field's
-type may come from another. Left off, the generator reports it for a type of
-the same file, and for one from another file the container's derived reader
-fails to compile. On a field of a scalar, opaque or string type, the marker
-is an error. `Untrusted<T>` has the traits generated types derive, as `T`
-has them, so the container keeps its derives, except a const writer: a type
-marked `#[rust(ConstWriteXDR)]` cannot hold an untrusted field, and the
-generator reports one. A typedef marked `#[rust(untrusted)]` can be a
-procedure's argument or result, sent as the bare type or as `Untrusted<T>`.
+declaration wraps its element the same way.
+
+- The field needs its own marker because the generator sees only the file it
+  compiles, and the field's type may come from another. Left off, the
+  generator reports it for a type of the same file, and for one from another
+  file the container's derived reader fails to compile.
+- On a field of a scalar, opaque or string type, the marker is an error.
+- `Untrusted<T>` has the traits generated types derive, as `T` has them, so
+  the container keeps its derives.
+- Except a const writer: a type marked `#[rust(ConstWriteXDR)]` cannot hold
+  an untrusted field, and the generator reports one.
+- A typedef marked `#[rust(untrusted)]` can be a procedure's argument or
+  result, sent as the bare type or as `Untrusted<T>`.
 
 ## The generated Rust
 

@@ -92,6 +92,7 @@ fn collect_names(
     members: &mut HashMap<String, Ident>,
 ) {
     for item in items {
+        let markers = Comment::parse(&item.comment).markers;
         match &item.kind {
             ItemKind::Const(c) => {
                 consts.insert(c.name.name.clone(), c.value.value);
@@ -105,11 +106,7 @@ fn collect_names(
                         | TypeSpec::Bool
                         | TypeSpec::Named(_)),
                     ),
-            }) if {
-                let markers = Comment::parse(&item.comment).markers;
-                !markers.newtype && !markers.untrusted
-            } =>
-            {
+            }) if !markers.newtype && !markers.untrusted => {
                 aliases.insert(name.name.clone(), ty.clone());
             }
             ItemKind::Enum(Named { name, body })
@@ -495,19 +492,21 @@ impl Gen<'_> {
             }
     }
 
-    /// The Rust type of a declaration. `boxed` asks for the element type to
-    /// be boxed, and `untrusted`, the declaration's own `#[rust(untrusted)]`,
-    /// for it to be wrapped in `xdrs::Untrusted`, as a field, arm or typedef
-    /// that holds an untrusted type must be.
+    /// The Rust type of a declaration. `decl` holds the declaration's own
+    /// markers: `#[rust(box_ptr)]` boxes the element type, and
+    /// `#[rust(untrusted)]` wraps it in `xdrs::Untrusted`, as a field, arm or
+    /// typedef that holds an untrusted type must. `container` holds the
+    /// markers of the type the declaration is in, which inline types defined
+    /// in it inherit.
     fn decl_type(
         &mut self,
         ty: &DeclType,
         inline_name: &str,
         span: Span,
-        boxed: bool,
-        untrusted: bool,
-        markers: Markers,
+        decl: Markers,
+        container: Markers,
     ) -> TokenStream {
+        let untrusted = decl.untrusted;
         if untrusted
             && matches!(
                 ty,
@@ -534,11 +533,11 @@ impl Gen<'_> {
                     ),
                 );
             }
-            let mut rust = g.type_spec(t, inline_name, span, markers);
+            let mut rust = g.type_spec(t, inline_name, span, container);
             if untrusted && named {
                 rust = quote! { xdrs::Untrusted<#rust> };
             }
-            if g.boxed(t, inline_name, boxed) {
+            if g.boxed(t, inline_name, decl.box_ptr) {
                 quote! { Box<#rust> }
             } else {
                 rust
@@ -680,11 +679,11 @@ impl Gen<'_> {
     /// `Untrusted<T>` cannot forward to.
     pub(super) fn no_untrusted_const_writer(
         &mut self,
-        markers: Markers,
-        field: &Comment,
+        container: Markers,
+        field_comment: &Comment,
         span: Span,
     ) {
-        if markers.const_write_xdr && field.markers.untrusted {
+        if container.const_write_xdr && field_comment.markers.untrusted {
             self.error(
                 span,
                 "a type marked `#[rust(ConstWriteXDR)]` cannot hold a field marked \
@@ -736,12 +735,17 @@ impl Gen<'_> {
             return;
         }
         let name = self.name(&decl.name);
+        // A typedef takes `untrusted`, but not `box_ptr`, which is for
+        // fields and arms.
+        let decl_markers = Markers {
+            untrusted: comment.markers.untrusted,
+            ..Markers::default()
+        };
         let ty = self.decl_type(
             &decl.ty,
             &format!("{}_t", decl.name.name),
             span,
-            false,
-            comment.markers.untrusted,
+            decl_markers,
             comment.markers,
         );
         let doc = comment.attrs();
@@ -777,8 +781,7 @@ impl Gen<'_> {
             &decl.ty,
             &format!("{}_t", decl.name.name),
             span,
-            false,
-            false,
+            Markers::default(),
             markers,
         );
         let opaque_len = match &decl.ty {
@@ -986,8 +989,7 @@ impl Gen<'_> {
                 &decl.ty,
                 &inline_name,
                 member.span,
-                field_comment.markers.box_ptr,
-                field_comment.markers.untrusted,
+                field_comment.markers,
                 markers,
             );
             let field = self.name(&decl.name);

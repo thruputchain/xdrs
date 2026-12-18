@@ -21,16 +21,16 @@ use core::marker::PhantomData;
 /// It encodes exactly like `T`, so it can be hashed, logged or relayed
 /// as it is, but its fields cannot be read until [`validate`] passes.
 ///
-/// The examples that need the derive macros are tested in `DeriveExamples`.
-///
-/// [`validate`]: Untrusted::validate
-///
 /// It can also be a field, element or arm of another type, so that a type
 /// holding a signed value still decodes, and only the signed value waits on
 /// its check. For that it has the traits that generated types derive: the
 /// comparisons, `Hash`, `Default`, and, with the matching features, serde,
 /// schemars and the XDR specification traits, each as `T` has them. None of
 /// them gives the `T` back.
+///
+/// The examples that need the derive macros are tested in `DeriveExamples`.
+///
+/// [`validate`]: Untrusted::validate
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Untrusted<T>(T);
@@ -110,10 +110,12 @@ impl<T: WriteXDR> WriteXDR for Untrusted<T> {
 /// can be relayed without validating it.
 impl<X: ?Sized, T: EncodesAs<X>> EncodesAs<X> for Untrusted<T> {}
 
+/// The same CXS bound as the `T`, which it encodes as.
 impl<T: crate::cxs::ConstMaxSize> crate::cxs::ConstMaxSize for Untrusted<T> {
     const MAX_SIZE: Option<usize> = T::MAX_SIZE;
 }
 
+/// The same TXS bound as the `T`, which it encodes as.
 impl<T: crate::txs::ConstMaxSize> crate::txs::ConstMaxSize for Untrusted<T> {
     const MAX_SIZE: Option<usize> = T::MAX_SIZE;
 }

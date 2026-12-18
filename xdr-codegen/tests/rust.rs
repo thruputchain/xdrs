@@ -21,46 +21,46 @@ fn error(src: &str) -> String {
 
 #[test]
 fn rejects_misplaced_untrusted() {
-    const GOES_ON: &str = "`#[rust(untrusted)]` goes on a struct or union, or on a field, arm or \
-                           typedef that holds one";
-    const NEEDS_NAME: &str = "`#[rust(untrusted)]` on a field, arm or typedef needs the name of \
-                              a struct or union type";
+    const MISPLACED: &str = "`#[rust(untrusted)]` goes on a struct or union, or on a field, arm or \
+                             typedef that holds one";
+    const NEEDS_NAMED_TYPE: &str = "`#[rust(untrusted)]` on a field, arm or typedef needs the name \
+                                    of a struct or union type";
+    const MUST_MARK: &str = "`U` is `#[rust(untrusted)]`, so a field, arm or typedef that holds \
+                             it must be marked `#[rust(untrusted)]` too";
     assert_eq!(
         error("// #[rust(untrusted)]\nenum E { A = 0 };\n"),
-        format!("t.x:2:6: error: {GOES_ON}\n")
+        format!("t.x:2:6: error: {MISPLACED}\n")
     );
     assert_eq!(
         error("typedef int T; // #[rust(untrusted)]\n"),
-        format!("t.x:1:1: error: {NEEDS_NAME}\n")
+        format!("t.x:1:1: error: {NEEDS_NAMED_TYPE}\n")
     );
     assert_eq!(
         error("struct S {\n  int a; // #[rust(untrusted)]\n};\n"),
-        format!("t.x:2:3: error: {NEEDS_NAME}\n")
+        format!("t.x:2:3: error: {NEEDS_NAMED_TYPE}\n")
     );
     assert_eq!(
         error("struct S {\n  opaque a<>; // #[rust(untrusted)]\n};\n"),
-        format!("t.x:2:3: error: {NEEDS_NAME}\n")
+        format!("t.x:2:3: error: {NEEDS_NAMED_TYPE}\n")
     );
     assert_eq!(
         error("struct S {\n  void; // #[rust(untrusted)]\n};\n"),
-        format!("t.x:2:3: error: {GOES_ON}\n")
+        format!("t.x:2:3: error: {MISPLACED}\n")
     );
     assert_eq!(
         error("union U switch (int k) {\ncase 0:\n  void; // #[rust(untrusted)]\n};\n"),
-        format!("t.x:3:3: error: {GOES_ON}\n")
+        format!("t.x:3:3: error: {MISPLACED}\n")
     );
     assert_eq!(
         error("// #[rust(untrusted)]\nnamespace n {\nstruct S { int a; };\n}\n"),
-        format!("t.x:2:11: error: {GOES_ON}\n")
+        format!("t.x:2:11: error: {MISPLACED}\n")
     );
     assert_eq!(
         error("typedef int T; // #[rust(newtype)] #[rust(untrusted)]\n"),
-        format!("t.x:1:13: error: {GOES_ON}\n")
+        format!("t.x:1:13: error: {MISPLACED}\n")
     );
     // A field, arm or typedef of the file that holds an untrusted type says
     // so, or its decoder would need the reader the type does not have.
-    const MUST_MARK: &str = "`U` is `#[rust(untrusted)]`, so a field, arm or typedef that holds \
-                             it must be marked `#[rust(untrusted)]` too";
     assert_eq!(
         error(
             "// #[rust(untrusted)]\nstruct U { int a; };\n\

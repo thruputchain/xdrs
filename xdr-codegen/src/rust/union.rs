@@ -79,8 +79,7 @@ impl Gen<'_> {
                         &decl.ty,
                         &inline_name,
                         arm.member.span,
-                        arm_comment.markers.box_ptr,
-                        arm_comment.markers.untrusted,
+                        arm_comment.markers,
                         markers,
                     );
                     let field = self.name(&decl.name);
