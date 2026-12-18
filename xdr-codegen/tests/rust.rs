@@ -21,41 +21,77 @@ fn error(src: &str) -> String {
 
 #[test]
 fn rejects_misplaced_untrusted() {
-    // Only a struct or union takes the marker.
+    const GOES_ON: &str = "`#[rust(untrusted)]` goes on a struct or union, or on a field, arm or \
+                           typedef that holds one";
+    const NEEDS_NAME: &str = "`#[rust(untrusted)]` on a field, arm or typedef needs the name of \
+                              a struct or union type";
     assert_eq!(
         error("// #[rust(untrusted)]\nenum E { A = 0 };\n"),
-        "t.x:2:6: error: `#[rust(untrusted)]` goes on a struct or union\n"
+        format!("t.x:2:6: error: {GOES_ON}\n")
     );
     assert_eq!(
         error("typedef int T; // #[rust(untrusted)]\n"),
-        "t.x:1:13: error: `#[rust(untrusted)]` goes on a struct or union\n"
+        format!("t.x:1:1: error: {NEEDS_NAME}\n")
     );
     assert_eq!(
         error("struct S {\n  int a; // #[rust(untrusted)]\n};\n"),
-        "t.x:2:7: error: `#[rust(untrusted)]` goes on a struct or union\n"
+        format!("t.x:2:3: error: {NEEDS_NAME}\n")
+    );
+    assert_eq!(
+        error("struct S {\n  opaque a<>; // #[rust(untrusted)]\n};\n"),
+        format!("t.x:2:3: error: {NEEDS_NAME}\n")
     );
     assert_eq!(
         error("struct S {\n  void; // #[rust(untrusted)]\n};\n"),
-        "t.x:2:3: error: `#[rust(untrusted)]` goes on a struct or union\n"
+        format!("t.x:2:3: error: {GOES_ON}\n")
     );
     assert_eq!(
         error("union U switch (int k) {\ncase 0:\n  void; // #[rust(untrusted)]\n};\n"),
-        "t.x:3:3: error: `#[rust(untrusted)]` goes on a struct or union\n"
+        format!("t.x:3:3: error: {GOES_ON}\n")
     );
     assert_eq!(
         error("// #[rust(untrusted)]\nnamespace n {\nstruct S { int a; };\n}\n"),
-        "t.x:2:11: error: `#[rust(untrusted)]` goes on a struct or union\n"
+        format!("t.x:2:11: error: {GOES_ON}\n")
     );
-    // An untrusted type of the file is used only as it comes off the wire.
+    assert_eq!(
+        error("typedef int T; // #[rust(newtype)] #[rust(untrusted)]\n"),
+        format!("t.x:1:13: error: {GOES_ON}\n")
+    );
+    // A field, arm or typedef of the file that holds an untrusted type says
+    // so, or its decoder would need the reader the type does not have.
+    const MUST_MARK: &str = "`U` is `#[rust(untrusted)]`, so a field, arm or typedef that holds \
+                             it must be marked `#[rust(untrusted)]` too";
     assert_eq!(
         error(
             "// #[rust(untrusted)]\nstruct U { int a; };\n\
              struct S { U u; };\nstruct V { U us<>; };\ntypedef U W;\n"
         ),
-        "t.x:3:12: error: `U` is `#[rust(untrusted)]`, so it can only be a procedure's argument or result\n\
-         t.x:4:12: error: `U` is `#[rust(untrusted)]`, so it can only be a procedure's argument or result\n\
-         t.x:5:9: error: `U` is `#[rust(untrusted)]`, so it can only be a procedure's argument or result\n"
+        format!(
+            "t.x:3:12: error: {MUST_MARK}\nt.x:4:12: error: {MUST_MARK}\nt.x:5:9: error: {MUST_MARK}\n"
+        )
     );
+}
+
+#[test]
+fn untrusted_fields_arms_and_typedefs_are_wrapped() {
+    let out = rust(
+        "// #[rust(untrusted)]\nstruct U { int a; };\n\
+         struct S {\n  U one; // #[rust(untrusted)]\n  U *maybe; // #[rust(untrusted)]\n  \
+         Foreign many<4>; // #[rust(untrusted)]\n  U fixed[2]; // #[rust(untrusted)]\n};\n\
+         union V switch (int k) {\ncase 0:\n  U u; // #[rust(untrusted)]\ndefault:\n  void;\n};\n\
+         typedef U Us<>; // #[rust(untrusted)]\n",
+    )
+    .unwrap();
+    for wrapped in [
+        "pub one: xdrs::Untrusted<U>",
+        "pub maybe: Option<xdrs::Untrusted<U>>",
+        "pub many: VecM<xdrs::Untrusted<Foreign>, 4>",
+        "pub fixed: [xdrs::Untrusted<U>; 2]",
+        "u: xdrs::Untrusted<U>",
+        "pub type Us = VecM<xdrs::Untrusted<U>>;",
+    ] {
+        assert!(out.contains(wrapped), "missing `{wrapped}` in:\n{out}");
+    }
 }
 
 #[test]

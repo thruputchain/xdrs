@@ -311,7 +311,21 @@ impl xdrs::Validate<Tx> for Ruling {
 /// ```compile_fail,E0277
 /// let _: thruput_xdrc_check::ForeignSigned = xdrs::txs::decode(&[0; 8]).unwrap();
 /// ```
-#[derive(Clone, Debug, PartialEq, xdrs::ReadXDR, xdrs::WriteXDR)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    schemars::JsonSchema,
+    xdrs::ReadXDR,
+    xdrs::WriteXDR,
+    xdrs::ConstXDRSize,
+    xdrs::XDR,
+)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[xdr(untrusted)]
 pub struct ForeignSigned {
     pub signer: u32,
@@ -349,6 +363,30 @@ impl signed_signed_v1 for SignedServer {
         signed: xdrs::Untrusted<ForeignSigned>,
     ) -> Result<bool, ProgramError> {
         Ok(signed.validate(self).is_ok())
+    }
+
+    async fn count_valid(
+        &self,
+        batch: SignedBatch,
+        others: SignedRequests,
+        relayed: Relayed,
+    ) -> Result<u32, ProgramError> {
+        // The batch's own fields are plain; only the signed ones wait on a
+        // check.
+        let requests = Vec::from(batch.requests)
+            .into_iter()
+            .chain(batch.extra)
+            .chain(Vec::from(others));
+        let relayed = match relayed {
+            Relayed::_0 { request } => Some(request),
+            _ => None,
+        };
+        let valid = requests
+            .chain(relayed)
+            .filter(|r| r.clone().validate(self).is_ok())
+            .count()
+            + usize::from(batch.foreign.validate(self).is_ok());
+        Ok(valid as u32)
     }
 }
 
@@ -912,6 +950,44 @@ mod untrusted {
             assert_eq!(
                 ruling.validate(&other),
                 Err("ruling for another transaction")
+            );
+        });
+    }
+
+    #[test]
+    fn signed_values_inside_other_types_are_checked_one_by_one() {
+        let client = client();
+        block_on(async {
+            let good = || xdrs::Untrusted::new(request(7, *b"key7"));
+            let bad = || xdrs::Untrusted::new(request(7, *b"nope"));
+            let batch = SignedBatch {
+                round: 1,
+                requests: vec![good(), bad(), good()].try_into().unwrap(),
+                foreign: xdrs::Untrusted::new(ForeignSigned {
+                    signer: 7,
+                    signature: *b"key7",
+                }),
+                extra: Some(bad()),
+            };
+            let others: SignedRequests = vec![good()].try_into().unwrap();
+            let relayed = Relayed::_0 { request: good() };
+            // 2 of the batch's requests, the foreign one, 1 other, 1 relayed.
+            assert_eq!(
+                client.count_valid(&batch, &others, &relayed).await.unwrap(),
+                5
+            );
+            // The wrapped fields encode as the bare values would.
+            assert_eq!(
+                xdrs::txs::encode(&batch.requests).unwrap(),
+                xdrs::txs::encode(
+                    &xdr_common::VecM::<SignedRequest, 4>::try_from(vec![
+                        request(7, *b"key7"),
+                        request(7, *b"nope"),
+                        request(7, *b"key7"),
+                    ])
+                    .unwrap()
+                )
+                .unwrap()
             );
         });
     }

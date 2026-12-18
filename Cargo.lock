@@ -941,6 +941,8 @@ dependencies = [
  "heapless",
  "hex",
  "pretty_assertions",
+ "schemars",
+ "serde",
  "thruput-xdr-common",
  "thruput-xdr-derive",
  "thruput-xdr-repr",

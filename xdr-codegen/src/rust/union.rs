@@ -67,7 +67,10 @@ impl Gen<'_> {
         for arm in &body.arms {
             let arm_comment = Comment::parse(&arm.member.comment);
             self.no_private_inner(&arm_comment, arm.member.span);
-            self.no_untrusted(&arm_comment, arm.member.span);
+            if arm.member.decl.is_none() {
+                // `void;` has no type to mark.
+                self.no_untrusted(&arm_comment, arm.member.span);
+            }
             let payload = match &arm.member.decl {
                 Some(decl) => {
                     let inline_name = format!("{name}_{}", decl.name.name);
@@ -76,6 +79,7 @@ impl Gen<'_> {
                         &inline_name,
                         arm.member.span,
                         arm_comment.markers.box_ptr,
+                        arm_comment.markers.untrusted,
                         markers,
                     );
                     let field = self.name(&decl.name);

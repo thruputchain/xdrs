@@ -105,7 +105,11 @@ fn collect_names(
                         | TypeSpec::Bool
                         | TypeSpec::Named(_)),
                     ),
-            }) if !Comment::parse(&item.comment).markers.newtype => {
+            }) if {
+                let markers = Comment::parse(&item.comment).markers;
+                !markers.newtype && !markers.untrusted
+            } =>
+            {
                 aliases.insert(name.name.clone(), ty.clone());
             }
             ItemKind::Enum(Named { name, body })
@@ -128,9 +132,12 @@ fn collect_names(
 fn collect_untrusted(items: &[Item], untrusted: &mut HashSet<String>) {
     for item in items {
         match &item.kind {
-            ItemKind::Struct(Named { name, .. }) | ItemKind::Union(Named { name, .. })
-                if Comment::parse(&item.comment).markers.untrusted =>
-            {
+            ItemKind::Struct(Named { name, .. })
+            | ItemKind::Union(Named { name, .. })
+            | ItemKind::Typedef(Declaration {
+                name,
+                ty: DeclType::Plain(TypeSpec::Struct(_) | TypeSpec::Union(_)),
+            }) if Comment::parse(&item.comment).markers.untrusted => {
                 untrusted.insert(name.name.clone());
             }
             ItemKind::Namespace(ns) => collect_untrusted(&ns.body, untrusted),
@@ -489,29 +496,48 @@ impl Gen<'_> {
     }
 
     /// The Rust type of a declaration. `boxed` asks for the element type to
-    /// be boxed.
+    /// be boxed, and `untrusted`, the declaration's own `#[rust(untrusted)]`,
+    /// for it to be wrapped in `xdrs::Untrusted`, as a field, arm or typedef
+    /// that holds an untrusted type must be.
     fn decl_type(
         &mut self,
         ty: &DeclType,
         inline_name: &str,
         span: Span,
         boxed: bool,
+        untrusted: bool,
         markers: Markers,
     ) -> TokenStream {
+        if untrusted
+            && matches!(
+                ty,
+                DeclType::Opaque { .. } | DeclType::VarOpaque { .. } | DeclType::String { .. }
+            )
+        {
+            self.untrusted_needs_named_type(span);
+        }
         let elem = |g: &mut Self, t: &TypeSpec| {
+            let named = matches!(t, TypeSpec::Named(_));
+            if untrusted && !named {
+                g.untrusted_needs_named_type(span);
+            }
             if let TypeSpec::Named(i) = t
                 && g.untrusted.contains(&i.name)
+                && !untrusted
             {
                 g.error(
                     i.span,
                     format!(
-                        "`{}` is `#[rust(untrusted)]`, so it can only be a procedure's \
-                         argument or result",
+                        "`{}` is `#[rust(untrusted)]`, so a field, arm or typedef that \
+                         holds it must be marked `#[rust(untrusted)]` too",
                         i.name
                     ),
                 );
             }
-            let rust = g.type_spec(t, inline_name, span, markers);
+            let mut rust = g.type_spec(t, inline_name, span, markers);
+            if untrusted && named {
+                rust = quote! { xdrs::Untrusted<#rust> };
+            }
             if g.boxed(t, inline_name, boxed) {
                 quote! { Box<#rust> }
             } else {
@@ -592,7 +618,6 @@ impl Gen<'_> {
             }
             ItemKind::Typedef(decl) => {
                 self.no_private_inner(&comment, decl.name.span);
-                self.no_untrusted(&comment, decl.name.span);
                 self.typedef(decl, item.span, &comment);
             }
             ItemKind::Enum(Named { name, body }) => {
@@ -638,11 +663,26 @@ impl Gen<'_> {
     }
 
     /// Rejects `#[rust(untrusted)]` in the comment of anything but a struct
-    /// or union, where it would otherwise be dropped without effect.
+    /// or union, or a field, arm or typedef that holds one, where it would
+    /// otherwise be dropped without effect.
     pub(super) fn no_untrusted(&mut self, comment: &Comment, span: Span) {
         if comment.markers.untrusted {
-            self.error(span, "`#[rust(untrusted)]` goes on a struct or union");
+            self.error(
+                span,
+                "`#[rust(untrusted)]` goes on a struct or union, or on a field, arm or \
+                 typedef that holds one",
+            );
         }
+    }
+
+    /// Rejects `#[rust(untrusted)]` on a declaration with no struct or union
+    /// type to wrap.
+    fn untrusted_needs_named_type(&mut self, span: Span) {
+        self.error(
+            span,
+            "`#[rust(untrusted)]` on a field, arm or typedef needs the name of a struct or \
+             union type",
+        );
     }
 
     /// An enum, struct or union named `name`.
@@ -683,6 +723,7 @@ impl Gen<'_> {
             &format!("{}_t", decl.name.name),
             span,
             false,
+            comment.markers.untrusted,
             comment.markers,
         );
         let doc = comment.attrs();
@@ -718,6 +759,7 @@ impl Gen<'_> {
             &decl.ty,
             &format!("{}_t", decl.name.name),
             span,
+            false,
             false,
             markers,
         );
@@ -920,13 +962,13 @@ impl Gen<'_> {
                 continue;
             };
             self.no_private_inner(&field_comment, decl.name.span);
-            self.no_untrusted(&field_comment, decl.name.span);
             let inline_name = format!("{name}_{}", decl.name.name);
             let ty = self.decl_type(
                 &decl.ty,
                 &inline_name,
                 member.span,
                 field_comment.markers.box_ptr,
+                field_comment.markers.untrusted,
                 markers,
             );
             let field = self.name(&decl.name);
