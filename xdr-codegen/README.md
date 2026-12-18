@@ -297,6 +297,9 @@ declaration wraps its element the same way.
   an untrusted field, and the generator reports one.
 - A typedef marked `#[rust(untrusted)]` can be a procedure's argument or
   result, sent as the bare type or as `Untrusted<T>`.
+- The check covers XDR only. Under the `serde` feature a marked type still
+  derives `Deserialize`, so JSON decodes it unchecked: JSON is for a node's
+  own files, not for messages from peers.
 
 ## The generated Rust
 
