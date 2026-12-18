@@ -16,11 +16,12 @@ use crate::write_xdr::WriteXDR;
 use alloc::boxed::Box;
 use core::marker::PhantomData;
 
-/// A `T` decoded from the wire that nobody has checked yet. The examples
-/// that need the derive macros are tested in `DeriveExamples`.
+/// A `T` decoded from the wire that nobody has checked yet.
 ///
 /// It encodes exactly like `T`, so it can be hashed, logged or relayed
 /// as it is, but its fields cannot be read until [`validate`] passes.
+///
+/// The examples that need the derive macros are tested in `DeriveExamples`.
 ///
 /// [`validate`]: Untrusted::validate
 #[repr(transparent)]
@@ -131,7 +132,7 @@ pub trait ReadUntrustedXDR<'r>: Sized {
     }
 }
 
-/// Leave to call `T`'s [`ReadUntrustedXDR`], which only
+/// Permission to call `T`'s [`ReadUntrustedXDR`], which only
 /// `Untrusted<T>`'s `ReadXDR` makes, for the `T` it is decoding.
 #[doc(hidden)]
 #[derive(Debug)]

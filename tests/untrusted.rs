@@ -1,6 +1,7 @@
 //! `#[xdr(untrusted)]`: only `Untrusted<T>` decodes, and the `T` comes out
 //! only through `Validate`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "repr")]
 #[allow(unused_imports)]
 use xdrs::xdr_repr::*;
@@ -135,7 +136,7 @@ fn decoded_names_the_wrapped_type_for_untrusted_types_only() {
 /// to be inside a box.
 struct InPlaceProbe(u32);
 
-static DECODED_IN_PLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DECODED_IN_PLACE: AtomicBool = AtomicBool::new(false);
 
 impl<'r> xdrs::untrusted::ReadUntrustedXDR<'r> for InPlaceProbe {
     fn read_xdr<R: xdrs::Reader<'r>>(
@@ -150,7 +151,7 @@ impl<'r> xdrs::untrusted::ReadUntrustedXDR<'r> for InPlaceProbe {
         slot: xdrs::Slot<'s, Self>,
         permit: xdrs::untrusted::Permit<Self>,
     ) -> xdrs::ReadResult<xdrs::Init<'s, Self>> {
-        DECODED_IN_PLACE.store(true, std::sync::atomic::Ordering::Relaxed);
+        DECODED_IN_PLACE.store(true, Ordering::Relaxed);
         Ok(slot.write(Self::read_xdr(r, permit)?))
     }
 }
@@ -158,7 +159,7 @@ impl<'r> xdrs::untrusted::ReadUntrustedXDR<'r> for InPlaceProbe {
 #[test]
 fn boxed_untrusted_values_decode_in_place() {
     let boxed: Box<Untrusted<InPlaceProbe>> = txs::decode(&[0, 0, 0, 7]).unwrap();
-    assert!(DECODED_IN_PLACE.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(DECODED_IN_PLACE.load(Ordering::Relaxed));
     assert_eq!(boxed.into_unvalidated().0, 7);
 }
 

@@ -267,6 +267,91 @@ fn _client_futures_are_send(client: &check_check_v1_Client, batch: &TxBatch, tx:
     send(call_sites(client, batch, tx));
 }
 
+/// `#[rust(untrusted)]`: the server takes a `SignedRequest` only wrapped, and
+/// reads it only once `Validate` passes. The client gets the `Ruling` back
+/// wrapped too, and checks it against its request.
+///
+/// The type itself has no reader:
+///
+/// ```compile_fail,E0277
+/// let _: thruput_xdrc_check::SignedRequest = xdrs::txs::decode(&[]).unwrap();
+/// ```
+#[derive(Debug)]
+pub struct SignedServer {
+    /// Each signer's key: here the "signature" must equal it.
+    pub keys: Vec<(u32, [u8; 4])>,
+}
+
+impl xdrs::Validate<SignedServer> for SignedRequest {
+    type Error = &'static str;
+    fn validate(&self, server: &SignedServer) -> Result<(), &'static str> {
+        match server.keys.iter().find(|(id, _)| *id == self.signer) {
+            Some((_, key)) if *key == self.signature => Ok(()),
+            Some(_) => Err("bad signature"),
+            None => Err("unknown signer"),
+        }
+    }
+}
+
+/// A client checks a ruling against the transaction it asked about.
+impl xdrs::Validate<Tx> for Ruling {
+    type Error = &'static str;
+    fn validate(&self, tx: &Tx) -> Result<(), &'static str> {
+        match self {
+            Ruling::TRUE { hash } if *hash != tx.hash => Err("ruling for another transaction"),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Defined outside check.x, as a type from another `.x` file is, so the
+/// generator does not know it is untrusted. The handler still gets it
+/// wrapped, through `xdrs::Decoded`:
+///
+/// ```compile_fail,E0277
+/// let _: thruput_xdrc_check::ForeignSigned = xdrs::txs::decode(&[0; 8]).unwrap();
+/// ```
+#[derive(Clone, Debug, PartialEq, xdrs::ReadXDR, xdrs::WriteXDR)]
+#[xdr(untrusted)]
+pub struct ForeignSigned {
+    pub signer: u32,
+    pub signature: [u8; 4],
+}
+
+impl xdrs::Validate<SignedServer> for ForeignSigned {
+    type Error = &'static str;
+    fn validate(&self, server: &SignedServer) -> Result<(), &'static str> {
+        server
+            .keys
+            .contains(&(self.signer, self.signature))
+            .then_some(())
+            .ok_or("bad signature")
+    }
+}
+
+#[allow(refining_impl_trait)]
+impl signed_signed_v1 for SignedServer {
+    async fn submit_signed(
+        &self,
+        request: xdrs::Untrusted<SignedRequest>,
+        tip: u32,
+    ) -> Result<Ruling, ProgramError> {
+        Ok(match request.validate(self) {
+            Ok(request) if tip > 0 => Ruling::TRUE {
+                hash: request.tx.hash,
+            },
+            _ => Ruling::FALSE,
+        })
+    }
+
+    async fn check_foreign(
+        &self,
+        signed: xdrs::Untrusted<ForeignSigned>,
+    ) -> Result<bool, ProgramError> {
+        Ok(signed.validate(self).is_ok())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -738,91 +823,6 @@ mod tests {
         };
         assert_eq!(sample.reading.l(), plain::Level(5));
         assert_eq!(sample.count.n(), 1);
-    }
-}
-
-/// `#[rust(untrusted)]`: the server takes a `SignedRequest` only wrapped, and
-/// reads it only once `Validate` passes. The client gets the `Ruling` back
-/// wrapped too, and checks it against its request.
-///
-/// The type itself has no reader:
-///
-/// ```compile_fail,E0277
-/// let _: thruput_xdrc_check::SignedRequest = xdrs::txs::decode(&[]).unwrap();
-/// ```
-#[derive(Debug)]
-pub struct SignedServer {
-    /// Each signer's key: here the "signature" must equal it.
-    pub keys: Vec<(u32, [u8; 4])>,
-}
-
-impl xdrs::Validate<SignedServer> for SignedRequest {
-    type Error = &'static str;
-    fn validate(&self, server: &SignedServer) -> Result<(), &'static str> {
-        match server.keys.iter().find(|(id, _)| *id == self.signer) {
-            Some((_, key)) if *key == self.signature => Ok(()),
-            Some(_) => Err("bad signature"),
-            None => Err("unknown signer"),
-        }
-    }
-}
-
-/// A client checks a ruling against the transaction it asked about.
-impl xdrs::Validate<Tx> for Ruling {
-    type Error = &'static str;
-    fn validate(&self, tx: &Tx) -> Result<(), &'static str> {
-        match self {
-            Ruling::TRUE { hash } if *hash != tx.hash => Err("ruling for another transaction"),
-            _ => Ok(()),
-        }
-    }
-}
-
-/// Defined outside check.x, as a type from another `.x` file is, so the
-/// generator does not know it is untrusted. The handler still gets it
-/// wrapped, through `xdrs::Decoded`:
-///
-/// ```compile_fail,E0277
-/// let _: thruput_xdrc_check::ForeignSigned = xdrs::txs::decode(&[0; 8]).unwrap();
-/// ```
-#[derive(Clone, Debug, PartialEq, xdrs::ReadXDR, xdrs::WriteXDR)]
-#[xdr(untrusted)]
-pub struct ForeignSigned {
-    pub signer: u32,
-    pub signature: [u8; 4],
-}
-
-impl xdrs::Validate<SignedServer> for ForeignSigned {
-    type Error = &'static str;
-    fn validate(&self, server: &SignedServer) -> Result<(), &'static str> {
-        server
-            .keys
-            .contains(&(self.signer, self.signature))
-            .then_some(())
-            .ok_or("bad signature")
-    }
-}
-
-#[allow(refining_impl_trait)]
-impl signed_signed_v1 for SignedServer {
-    async fn submit_signed(
-        &self,
-        request: xdrs::Untrusted<SignedRequest>,
-        tip: u32,
-    ) -> Result<Ruling, ProgramError> {
-        Ok(match request.validate(self) {
-            Ok(request) if tip > 0 => Ruling::TRUE {
-                hash: request.tx.hash,
-            },
-            _ => Ruling::FALSE,
-        })
-    }
-
-    async fn check_foreign(
-        &self,
-        signed: xdrs::Untrusted<ForeignSigned>,
-    ) -> Result<bool, ProgramError> {
-        Ok(signed.validate(self).is_ok())
     }
 }
 

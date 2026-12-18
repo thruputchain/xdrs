@@ -402,8 +402,6 @@ pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let permit = permit_param(&attrs);
     let impls = read_data(input, &attrs, &permit)?;
 
-    // An untrusted type implements the same methods under another trait,
-    // which only `Untrusted<Self>`'s `ReadXDR` calls.
     // An untrusted type implements the same methods under another trait, with
     // a `Permit<Self>` that only `Untrusted<Self>`'s `ReadXDR` can make.
     let read_trait = if attrs.untrusted {

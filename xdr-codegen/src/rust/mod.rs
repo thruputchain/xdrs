@@ -17,9 +17,6 @@
 //! RPC programs need `xdrs`, `async_trait` and `thruput_rpc_api` regardless.
 
 mod comment;
-
-/// The marker that makes a struct or union untrusted.
-pub(crate) const UNTRUSTED_MARKER: &str = "#[rust(untrusted)]";
 mod rpc;
 mod union;
 
@@ -186,6 +183,9 @@ const RUST_KEYWORDS: &[&str] = &[
 
 /// Keywords that cannot be raw identifiers either.
 const NOT_RAW: &[&str] = &["crate", "self", "Self", "super"];
+
+/// The marker that makes a struct or union untrusted.
+pub(crate) const UNTRUSTED_MARKER: &str = "#[rust(untrusted)]";
 
 impl Gen<'_> {
     /// The module's inner attributes and imports.
