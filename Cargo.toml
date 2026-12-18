@@ -16,7 +16,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.19.2"
+version = "0.19.3"
 edition = "2024"
 rust-version = "1.96"
 authors = ["Thruput Team"]
@@ -33,9 +33,9 @@ categories = ["encoding"]
 # Cargo requires explicit versions for dependencies when publishing,
 # as path specifications are stripped out. Remember to keep this in sync.
 [workspace.dependencies]
-xdr-derive = { package = "thruput-xdr-derive", path = "xdr-derive", version = "=0.19.2" }
-xdr-repr = { package = "thruput-xdr-repr", path = "xdr-repr", version = "=0.19.2" }
-xdr-common = { package = "thruput-xdr-common", path = "xdr-common", version = "=0.19.2" }
+xdr-derive = { package = "thruput-xdr-derive", path = "xdr-derive", version = "=0.19.3" }
+xdr-repr = { package = "thruput-xdr-repr", path = "xdr-repr", version = "=0.19.3" }
+xdr-common = { package = "thruput-xdr-common", path = "xdr-common", version = "=0.19.3" }
 # The caret requirements below (`xdrs`, `thruput-rpc-driver`,
 # `thruput-rpc-api`) are minimum compatible versions, not the current ones:
 # raise one only for a breaking (minor) release of that crate, or when a
@@ -142,6 +142,9 @@ xdr-common = { workspace = true }
 xdr-derive = { workspace = true, optional = true }
 xdr-repr = { workspace = true, optional = true }
 heapless = { workspace = true, optional = true }
+# For `Untrusted<T>`'s impls, as xdr-common takes them for its types.
+serde = { version = "1.0.228", default-features = false, optional = true }
+schemars = { version = "1.2.0", optional = true }
 
 [dev-dependencies]
 # Without the default `plotters` feature: it only draws the HTML report's
@@ -158,8 +161,8 @@ default = ["detailed-errors"]
 detailed-errors = [] # retain precise ReadError variants and diagnostic payloads
 permissive = [] # relax wire validation: CXS minimal integer encoding + TXS non-zero padding
 alloc = ["xdr-common/alloc"] # enable allocating interfaces
-serde = ["xdr-common/serde"] # serde support for xdr-common types
-schemars = ["xdr-common/schemars"] # schemars JsonSchema support for xdr-common types
+serde = ["xdr-common/serde", "dep:serde"] # serde support for xdr-common types and Untrusted
+schemars = ["xdr-common/schemars", "dep:schemars", "alloc"] # schemars JsonSchema support for xdr-common types and Untrusted
 
 # Enable optional dependencies
 derive = ["dep:xdr-derive"] # derive-macros XDR, ReadXDR, WriteXDR

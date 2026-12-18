@@ -221,8 +221,9 @@ pub fn derive_write_xdr(input: TokenStream) -> TokenStream {
 /// - `#[xdr(untrusted)]` - Implement the reader for `xdrs::Untrusted<Self>`
 ///   instead of `Self`, so the value can be decoded only wrapped, and comes
 ///   out only through `Untrusted::validate`. It also makes
-///   `xdrs::Decoded<Self>` name `Untrusted<Self>`. `WriteXDR` is unaffected,
-///   and a type with a field of this type cannot derive `ReadXDR`.
+///   `xdrs::Decoded<Self>` name `Untrusted<Self>`. `WriteXDR` is unaffected.
+///   A type that holds this type derives `ReadXDR` only if it holds it as
+///   `Untrusted<Self>`.
 /// - `#[xdr(crate = "path::to::xdrs")]` - Override the path to the `xdrs` crate
 ///   (useful when re-exporting from another crate).
 ///

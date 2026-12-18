@@ -274,10 +274,35 @@ case FALSE:
   void;
 };
 
+// Signed requests carried in other types, each checked on its own.
+struct SignedBatch {
+  unsigned hyper round;
+  SignedRequest requests<4>; // #[rust(untrusted)]
+  // Defined outside this file.
+  ForeignSigned foreign; // #[rust(untrusted)]
+  SignedRequest *extra; // #[rust(untrusted)]
+};
+
+typedef SignedRequest SignedRequests<>; // #[rust(untrusted)]
+
+// A plain alias of an untrusted type, which a procedure takes and returns.
+typedef SignedRequest SignedAlias; // #[rust(untrusted)]
+
+union Relayed switch (int kind) {
+case 0:
+  SignedRequest request; // #[rust(untrusted)]
+default:
+  void;
+};
+
 program signed {
   version signed_v1 {
     Ruling submit_signed(SignedRequest, unsigned int) = 1;
     // ForeignSigned is untrusted, but defined outside this file.
     bool check_foreign(ForeignSigned) = 2;
+    // How many of the batch's requests, and of the others, pass their checks.
+    unsigned int count_valid(SignedBatch, SignedRequests, Relayed) = 3;
+    // Sends the request back as it came, unchecked.
+    SignedAlias echo_signed(SignedAlias) = 4;
   } = 1;
 } = 0x20000004;

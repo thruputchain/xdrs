@@ -230,6 +230,7 @@ them from the output, along with any comment line that held only markers.
 | `#[rust(no_eq)]` | enum, struct, union, newtype | Derive only `Clone`, `Debug`, `PartialEq` and `PartialOrd` |
 | `#[rust(private_inner)]` | newtype | Keep the wrapped value to the crate: no `From`, `Deref` or `DerefMut`, and `new` and `into_inner` are `pub(crate)`. See below. |
 | `#[rust(untrusted)]` | struct, union | Decode only as `xdrs::Untrusted<T>`, which yields the value through `Validate`. See below. |
+| `#[rust(untrusted)]` | field, arm or typedef of a struct or union type | Hold the type as `xdrs::Untrusted<T>`, as a field of an untrusted type must. See below. |
 | `#[doc(hidden)]` | anywhere | Emit `#[doc(hidden)]` after the comment |
 
 `--recursive_type T` boxes `T` everywhere, as `#[rust(box_ptr)]` does for
@@ -267,10 +268,35 @@ type from another. An implementation can name either type: `CoordCard` for
 `xdrs::Decoded<SignedRequest>`. Where a side encodes a value, it takes
 anything that encodes like `T`, as usual.
 
-The marker goes on the outermost type, the one a procedure takes or
-returns. A field or arm cannot hold the type, since its decoder would need
-the reader `T` does not have. Within one file the generator reports that;
-across files, the derived reader fails to compile.
+A type that holds an untrusted type, as a field, an arm or an element,
+holds it as `xdrs::Untrusted<T>`, so that it still decodes, and only the
+untrusted value waits on its check. Mark that field, arm or typedef
+`#[rust(untrusted)]` too:
+
+```c
+union MultiplexMessage switch (MultiplexMessageType type) {
+case MultiplexMessageEnvelope:
+  BristleconeEnvelope envelope; // #[rust(untrusted)]
+...
+};
+typedef BristleconeEnvelope BristleconeEnvelopes<>; // #[rust(untrusted)]
+```
+
+gives `envelope: xdrs::Untrusted<BristleconeEnvelope>` and
+`VecM<xdrs::Untrusted<BristleconeEnvelope>>`; an optional or fixed-array
+declaration wraps its element the same way.
+
+- The field needs its own marker because the generator sees only the file it
+  compiles, and the field's type may come from another. Left off, the
+  generator reports it for a type of the same file, and for one from another
+  file the container's derived reader fails to compile.
+- On a field of a scalar, opaque or string type, the marker is an error.
+- `Untrusted<T>` has the traits generated types derive, as `T` has them, so
+  the container keeps its derives.
+- Except a const writer: a type marked `#[rust(ConstWriteXDR)]` cannot hold
+  an untrusted field, and the generator reports one.
+- A typedef marked `#[rust(untrusted)]` can be a procedure's argument or
+  result, sent as the bare type or as `Untrusted<T>`.
 
 ## The generated Rust
 

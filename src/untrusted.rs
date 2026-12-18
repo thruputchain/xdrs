@@ -21,11 +21,18 @@ use core::marker::PhantomData;
 /// It encodes exactly like `T`, so it can be hashed, logged or relayed
 /// as it is, but its fields cannot be read until [`validate`] passes.
 ///
+/// It can also be a field, element or arm of another type, so that a type
+/// holding a signed value still decodes, and only the signed value waits on
+/// its check. For that it has the traits that generated types derive: the
+/// comparisons, `Hash`, `Default`, and, with the matching features, serde,
+/// schemars and the XDR specification traits, each as `T` has them. None of
+/// them gives the `T` back.
+///
 /// The examples that need the derive macros are tested in `DeriveExamples`.
 ///
 /// [`validate`]: Untrusted::validate
 #[repr(transparent)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Untrusted<T>(T);
 
 /// The check a `T` must pass in context `Ctx` (a validator set, a sender's
@@ -51,6 +58,17 @@ impl<T> Untrusted<T> {
     {
         self.0.validate(ctx)?;
         Ok(self.0)
+    }
+
+    /// A borrow of the value, if it passes `T`'s check in `ctx`. The value
+    /// stays where it is, as a field of the type that holds it, say, so a
+    /// caller can check a field without moving it out.
+    pub fn validate_ref<Ctx: ?Sized>(&self, ctx: &Ctx) -> Result<&T, T::Error>
+    where
+        T: Validate<Ctx>,
+    {
+        self.0.validate(ctx)?;
+        Ok(&self.0)
     }
 
     /// The boxed value, if it passes `T`'s check in `ctx`, in the same
@@ -91,6 +109,72 @@ impl<T: WriteXDR> WriteXDR for Untrusted<T> {
 /// An unchecked value can go wherever a `T` goes on the encode side, so it
 /// can be relayed without validating it.
 impl<X: ?Sized, T: EncodesAs<X>> EncodesAs<X> for Untrusted<T> {}
+
+/// The same CXS bound as the `T`, which it encodes as.
+impl<T: crate::cxs::ConstMaxSize> crate::cxs::ConstMaxSize for Untrusted<T> {
+    const MAX_SIZE: Option<usize> = T::MAX_SIZE;
+}
+
+/// The same TXS bound as the `T`, which it encodes as.
+impl<T: crate::txs::ConstMaxSize> crate::txs::ConstMaxSize for Untrusted<T> {
+    const MAX_SIZE: Option<usize> = T::MAX_SIZE;
+}
+
+/// Serializes as the `T`, as a JSON field of an untrusted type is written.
+#[cfg(feature = "serde")]
+#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+impl<T: serde::Serialize> serde::Serialize for Untrusted<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+/// Deserializes a `T`, and keeps it unchecked.
+#[cfg(feature = "serde")]
+#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Untrusted<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::deserialize(deserializer).map(Untrusted)
+    }
+}
+
+/// The schema of the `T`, whose JSON it is.
+#[cfg(feature = "schemars")]
+#[cfg_attr(docsrs, doc(cfg(feature = "schemars")))]
+impl<T: schemars::JsonSchema> schemars::JsonSchema for Untrusted<T> {
+    fn inline_schema() -> bool {
+        T::inline_schema()
+    }
+
+    fn schema_name() -> alloc::borrow::Cow<'static, str> {
+        T::schema_name()
+    }
+
+    fn schema_id() -> alloc::borrow::Cow<'static, str> {
+        T::schema_id()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        T::json_schema(generator)
+    }
+}
+
+/// The XDR definition of the `T`, which it encodes as.
+#[cfg(feature = "repr")]
+#[cfg_attr(docsrs, doc(cfg(feature = "repr")))]
+impl<T: xdr_repr::HasTypeDef> xdr_repr::HasTypeDef for Untrusted<T> {
+    fn type_def() -> xdr_repr::TypeDef {
+        T::type_def()
+    }
+
+    fn type_ident() -> xdr_repr::Ident {
+        T::type_ident()
+    }
+
+    fn named_declaration(name: xdr_repr::Ident) -> xdr_repr::Declaration {
+        T::named_declaration(name)
+    }
+}
 
 /// What decoding a `T` off the wire gives: `T` itself, or `Untrusted<T>` for
 /// a type derived with `#[xdr(untrusted)]`.

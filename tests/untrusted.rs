@@ -177,3 +177,51 @@ fn validate_boxed_keeps_the_allocation() {
     let boxed: Box<Untrusted<Envelope>> = txs::decode(&bad).unwrap();
     assert_eq!(boxed.validate_boxed(&keys), Err("bad signature"));
 }
+
+/// A type that holds a signed value, which waits on its check while the rest
+/// of the type does not.
+#[derive(Clone, Debug, PartialEq, ReadXDR, WriteXDR)]
+struct Carrier {
+    round: u64,
+    envelope: Untrusted<Envelope>,
+}
+
+#[test]
+fn a_held_value_is_checked_in_place() {
+    let keys = Keys(vec![(7, *b"key7")]);
+    let carrier = Carrier {
+        round: 3,
+        envelope: Untrusted::new(envelope(7, *b"key7")),
+    };
+    let carrier: Carrier = txs::decode(&txs::encode(&carrier).unwrap()).unwrap();
+    assert_eq!(carrier.round, 3);
+
+    let checked: &Envelope = carrier.envelope.validate_ref(&keys).unwrap();
+    assert_eq!(
+        checked as *const Envelope as usize,
+        &carrier.envelope as *const Untrusted<Envelope> as usize
+    );
+    assert_eq!(*checked, envelope(7, *b"key7"));
+
+    let forged = Carrier {
+        round: 3,
+        envelope: Untrusted::new(envelope(7, *b"nope")),
+    };
+    assert_eq!(forged.envelope.validate_ref(&keys), Err("bad signature"));
+}
+
+#[test]
+fn untrusted_types_stand_in_for_their_wrappers_on_the_encode_side() {
+    // What a typedef or field marked untrusted takes when sent or returned.
+    fn stands_in<X: ?Sized, T: xdrs::EncodesAs<X> + ?Sized>(_: &T) {}
+    let e = envelope(7, *b"key7");
+    stands_in::<Untrusted<Envelope>, _>(&e);
+    stands_in::<Untrusted<Envelope>, _>(&Untrusted::new(e.clone()));
+    stands_in::<xdrs::VecM<Untrusted<Envelope>, 4>, _>(&[Untrusted::new(e.clone())][..]);
+    stands_in::<xdrs::VecM<Untrusted<Envelope>, 4>, _>(&[e.clone()][..]);
+    // And the bytes agree.
+    assert_eq!(
+        txs::encode(&e).unwrap(),
+        txs::encode(&Untrusted::new(e)).unwrap()
+    );
+}
