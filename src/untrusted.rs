@@ -6,12 +6,16 @@
 //! comes out only through [`Untrusted::validate`]. The encoding is
 //! unchanged, since `Untrusted<T>` writes exactly the bytes `T` does.
 
+use crate::discrim::DiscriminantEncoding;
 use crate::encodes_as::EncodesAs;
 use crate::read_xdr::{Init, ReadXDR, Slot};
 use crate::serialize::reader::{ReadResult, Reader};
 use crate::serialize::writer::{WriteResult, Writer};
 use crate::serialize::writer_unchecked::WriterUnchecked;
 use crate::write_xdr::WriteXDR;
+#[cfg(feature = "alloc")]
+use alloc::vec::Vec;
+use core::mem::MaybeUninit as MU;
 
 /// A `T` decoded from the wire that nobody has checked yet. The examples
 /// that need the derive macros are tested in `DeriveExamples`.
@@ -95,13 +99,15 @@ impl<T: for<'r> ReadXDR<'r>> FromWire for T {
 pub type Decoded<T> = <T as FromWire>::Decoded;
 
 /// The reader `#[derive(ReadXDR)] #[xdr(untrusted)]` implements in place of
-/// `ReadXDR`. Its methods are `ReadXDR`'s.
+/// `ReadXDR`. Its methods are `ReadXDR`'s, except that they take only a
+/// [`GatedReader`], which only this module can make, so that nothing but
+/// `Untrusted<Self>`'s `ReadXDR` can call them and get a bare `Self`.
 #[doc(hidden)]
 pub trait ReadUntrustedXDR<'r>: Sized {
-    fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self>;
+    fn read_xdr<R: GatedReader<'r>>(r: &mut R) -> ReadResult<Self>;
 
     #[inline]
-    fn read_xdr_in_place<'s, R: Reader<'r>>(
+    fn read_xdr_in_place<'s, R: GatedReader<'r>>(
         r: &mut R,
         slot: Slot<'s, Self>,
     ) -> ReadResult<Init<'s, Self>> {
@@ -109,10 +115,124 @@ pub trait ReadUntrustedXDR<'r>: Sized {
     }
 }
 
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A reader that only this module can make: the one `Untrusted<T>`'s
+/// `ReadXDR` hands to `T`'s [`ReadUntrustedXDR`].
+#[doc(hidden)]
+pub trait GatedReader<'r>: Reader<'r> + sealed::Sealed {}
+
+/// The [`GatedReader`]: `R`, which only this module can wrap.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Gate<'a, R>(&'a mut R);
+
+impl<R> sealed::Sealed for Gate<'_, R> {}
+
+impl<'r, R: Reader<'r>> GatedReader<'r> for Gate<'_, R> {}
+
+// SAFETY: every method forwards to `R`, whose `read_opaque_fixed` upholds
+// the trait's contract.
+unsafe impl<'r, R: Reader<'r>> Reader<'r> for Gate<'_, R> {
+    #[inline(always)]
+    fn read_i64(&mut self) -> ReadResult<i64> {
+        self.0.read_i64()
+    }
+    #[inline(always)]
+    fn read_i32(&mut self) -> ReadResult<i32> {
+        self.0.read_i32()
+    }
+    #[inline(always)]
+    fn read_i16(&mut self) -> ReadResult<i16> {
+        self.0.read_i16()
+    }
+    #[inline(always)]
+    fn read_u64(&mut self) -> ReadResult<u64> {
+        self.0.read_u64()
+    }
+    #[inline(always)]
+    fn read_u32(&mut self) -> ReadResult<u32> {
+        self.0.read_u32()
+    }
+    #[inline(always)]
+    fn read_u16(&mut self) -> ReadResult<u16> {
+        self.0.read_u16()
+    }
+    #[inline(always)]
+    fn read_f32(&mut self) -> ReadResult<f32> {
+        self.0.read_f32()
+    }
+    #[inline(always)]
+    fn read_f64(&mut self) -> ReadResult<f64> {
+        self.0.read_f64()
+    }
+    #[inline(always)]
+    fn read_opaque_fixed(&mut self, len: usize) -> ReadResult<&'r [u8]> {
+        self.0.read_opaque_fixed(len)
+    }
+    #[inline(always)]
+    fn read_opaque_variable(&mut self, max: u32) -> ReadResult<&'r [u8]> {
+        self.0.read_opaque_variable(max)
+    }
+    #[inline(always)]
+    fn read_bool(&mut self) -> ReadResult<bool> {
+        self.0.read_bool()
+    }
+    #[inline(always)]
+    fn read_discriminant(&mut self, encoding: DiscriminantEncoding) -> ReadResult<i32> {
+        self.0.read_discriminant(encoding)
+    }
+    #[inline(always)]
+    fn read_opaque_fixed_into<'a>(
+        &mut self,
+        dst: &'a mut [MU<u8>],
+        len: u32,
+    ) -> ReadResult<&'a mut [u8]> {
+        self.0.read_opaque_fixed_into(dst, len)
+    }
+    #[inline(always)]
+    fn read_opaque_variable_into<'a>(
+        &mut self,
+        dst: &'a mut [MU<u8>],
+        max: u32,
+    ) -> ReadResult<&'a mut [u8]> {
+        self.0.read_opaque_variable_into(dst, max)
+    }
+    #[cfg(feature = "alloc")]
+    #[inline(always)]
+    fn read_opaque_fixed_owned(&mut self, len: u32) -> ReadResult<Vec<u8>> {
+        self.0.read_opaque_fixed_owned(len)
+    }
+    #[cfg(feature = "alloc")]
+    #[inline(always)]
+    fn read_opaque_variable_owned(&mut self, max: u32) -> ReadResult<Vec<u8>> {
+        self.0.read_opaque_variable_owned(max)
+    }
+}
+
 impl<'r, T: ReadUntrustedXDR<'r>> ReadXDR<'r> for Untrusted<T> {
     #[inline]
     fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
-        T::read_xdr(r).map(Untrusted)
+        T::read_xdr(&mut Gate(r)).map(Untrusted)
+    }
+
+    /// Decodes the `T` in place, as `T` would, so that a large value stays
+    /// off the stack when it is decoded into a box.
+    #[inline]
+    fn read_xdr_in_place<'s, R: Reader<'r>>(
+        r: &mut R,
+        mut slot: Slot<'s, Self>,
+    ) -> ReadResult<Init<'s, Self>> {
+        // SAFETY: `Untrusted<T>` is `repr(transparent)` over `T`, so the
+        // slot's storage is valid, aligned and exclusively borrowed storage
+        // for a `T`, which holds nothing that needs dropping.
+        let inner = unsafe { Slot::from_raw(slot.as_mut_ptr().cast::<T>()) };
+        T::read_xdr_in_place(&mut Gate(r), inner)?;
+        // SAFETY: `T::read_xdr_in_place` returned an `Init`, so the `T`, and
+        // with it the `Untrusted<T>`, is initialized.
+        Ok(unsafe { slot.assume_init() })
     }
 }
 
@@ -135,6 +255,17 @@ impl<'r, T: ReadUntrustedXDR<'r>> ReadXDR<'r> for Untrusted<T> {
 /// struct Envelope { signer: u32 }
 /// let u: xdrs::Untrusted<Envelope> = xdrs::txs::decode(&[0, 0, 0, 7]).unwrap();
 /// let _ = u.signer;
+/// ```
+///
+/// nor can the hidden reader the derive implements be called directly:
+///
+/// ```compile_fail,E0277
+/// use xdrs::untrusted::ReadUntrustedXDR;
+/// #[derive(xdrs::ReadXDR, xdrs::WriteXDR)]
+/// #[xdr(untrusted)]
+/// struct Envelope { signer: u32 }
+/// let mut r = xdrs::txs::buf_reader::BufReader::new(&[0, 0, 0, 7]);
+/// let _: Envelope = Envelope::read_xdr(&mut r).unwrap();
 /// ```
 ///
 /// while the wrapper decodes, and validates:

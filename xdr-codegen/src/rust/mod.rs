@@ -615,7 +615,10 @@ impl Gen<'_> {
                 self.no_untrusted(&comment, p.name.span);
                 self.program(p, &comment);
             }
-            ItemKind::Namespace(ns) => self.items(&ns.body),
+            ItemKind::Namespace(ns) => {
+                self.no_untrusted(&comment, ns.name.span);
+                self.items(&ns.body);
+            }
             ItemKind::Literal(_) => {}
         }
     }
@@ -907,8 +910,12 @@ impl Gen<'_> {
         let markers = comment.markers;
         let mut fields = Vec::new();
         for member in &body.fields {
-            let Some(decl) = &member.decl else { continue };
             let field_comment = Comment::parse(&member.comment);
+            let Some(decl) = &member.decl else {
+                // `void;` has no type to mark either.
+                self.no_untrusted(&field_comment, member.span);
+                continue;
+            };
             self.no_private_inner(&field_comment, decl.name.span);
             self.no_untrusted(&field_comment, decl.name.span);
             let inline_name = format!("{name}_{}", decl.name.name);

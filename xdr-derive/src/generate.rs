@@ -403,10 +403,18 @@ pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
 
     // An untrusted type implements the same methods under another trait,
     // which only `Untrusted<Self>`'s `ReadXDR` calls.
+    // Its methods take only the reader that `Untrusted<Self>`'s `ReadXDR`
+    // makes, so no other caller gets a bare `Self`.
     let read_trait = if attrs.untrusted {
-        quote! { pub use #krate::untrusted::ReadUntrustedXDR as ReadXDR; }
+        quote! {
+            pub use #krate::untrusted::ReadUntrustedXDR as ReadXDR;
+            pub use #krate::untrusted::GatedReader as Reader;
+        }
     } else {
-        quote! { pub use #krate::read_xdr::ReadXDR; }
+        quote! {
+            pub use #krate::read_xdr::ReadXDR;
+            pub use #krate::serialize::reader::Reader;
+        }
     };
 
     Ok(quote! {
@@ -415,7 +423,7 @@ pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
                 pub use #krate::discrim::XDRDiscriminant;
                 #read_trait
                 pub use #krate::read_xdr::{Init, Slot, in_place, read_xdr};
-                pub use #krate::serialize::reader::{Reader, ReadError, ReadResult};
+                pub use #krate::serialize::reader::{ReadError, ReadResult};
             }
 
             #impls

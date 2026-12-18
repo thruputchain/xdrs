@@ -130,3 +130,30 @@ fn decoded_names_the_wrapped_type_for_untrusted_types_only() {
     );
     assert_eq!(decode::<u32>(&[0, 0, 0, 5]), 5);
 }
+
+/// Records whether it was decoded in place, as a large untrusted type wants
+/// to be inside a box.
+struct InPlaceProbe(u32);
+
+static DECODED_IN_PLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl<'r> xdrs::untrusted::ReadUntrustedXDR<'r> for InPlaceProbe {
+    fn read_xdr<R: xdrs::untrusted::GatedReader<'r>>(r: &mut R) -> xdrs::ReadResult<Self> {
+        xdrs::read_xdr(r).map(InPlaceProbe)
+    }
+
+    fn read_xdr_in_place<'s, R: xdrs::untrusted::GatedReader<'r>>(
+        r: &mut R,
+        slot: xdrs::Slot<'s, Self>,
+    ) -> xdrs::ReadResult<xdrs::Init<'s, Self>> {
+        DECODED_IN_PLACE.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(slot.write(Self::read_xdr(r)?))
+    }
+}
+
+#[test]
+fn boxed_untrusted_values_decode_in_place() {
+    let boxed: Box<Untrusted<InPlaceProbe>> = txs::decode(&[0, 0, 0, 7]).unwrap();
+    assert!(DECODED_IN_PLACE.load(std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(boxed.into_unvalidated().0, 7);
+}

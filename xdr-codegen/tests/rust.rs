@@ -34,6 +34,18 @@ fn rejects_misplaced_untrusted() {
         error("struct S {\n  int a; // #[rust(untrusted)]\n};\n"),
         "t.x:2:7: error: `#[rust(untrusted)]` goes on a struct or union\n"
     );
+    assert_eq!(
+        error("struct S {\n  void; // #[rust(untrusted)]\n};\n"),
+        "t.x:2:3: error: `#[rust(untrusted)]` goes on a struct or union\n"
+    );
+    assert_eq!(
+        error("union U switch (int k) {\ncase 0:\n  void; // #[rust(untrusted)]\n};\n"),
+        "t.x:3:3: error: `#[rust(untrusted)]` goes on a struct or union\n"
+    );
+    assert_eq!(
+        error("// #[rust(untrusted)]\nnamespace n {\nstruct S { int a; };\n}\n"),
+        "t.x:2:11: error: `#[rust(untrusted)]` goes on a struct or union\n"
+    );
     // An untrusted type of the file is used only as it comes off the wire.
     assert_eq!(
         error(
