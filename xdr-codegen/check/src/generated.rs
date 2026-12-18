@@ -1516,3 +1516,157 @@ impl From<::std::sync::Arc<dyn ::thruput_rpc_api::RpcSender>> for check_check_v1
         Self::new(handle)
     }
 }
+
+// A request signed by its sender, which a server must check before it reads
+// it.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[xdr(untrusted)]
+#[derive(XDR)]
+#[derive(schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(C)]
+pub struct SignedRequest {
+    pub signer: u32,
+    #[cfg_attr(feature = "serde", serde(with = "xdr_common::serde_hex"))]
+    #[schemars(
+        with = "String",
+        length(equal = 2*(4 as usize)),
+        extend("contentEncoding" = "hex", "contentMediaType" = "application/binary")
+    )]
+    pub signature: [u8; 4],
+    pub tx: Tx,
+}
+
+// A reply the client must check against its request.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[xdr(untrusted)]
+#[derive(XDR)]
+#[xdr(discriminant = "bool")]
+#[derive(schemars::JsonSchema)]
+#[repr(i32)]
+#[non_exhaustive]
+pub enum Ruling {
+    TRUE { hash: Hash } = true as i32,
+    FALSE = false as i32,
+}
+
+impl Ruling {
+    #[allow(clippy::match_single_binding)]
+    pub fn accepted(&self) -> bool {
+        match self {
+            Ruling::TRUE { .. } => true,
+            Ruling::FALSE => false,
+        }
+    }
+}
+
+/// Each handler replies with anything that encodes like the reply type.
+/// Implementations can be plain `async fn`s returning a concrete reply type
+/// under `#[allow(refining_impl_trait)]`.
+#[allow(non_camel_case_types)]
+pub trait signed_signed_v1: Send + Sync {
+    fn submit_signed(
+        &self,
+        arg0: xdrs::Untrusted<SignedRequest>,
+        arg1: u32,
+    ) -> impl ::core::future::Future<
+        Output = Result<impl xdrs::EncodesAs<Ruling>, ::thruput_rpc_api::ProgramError>,
+    > + Send;
+}
+
+#[allow(non_camel_case_types)]
+pub struct signed_signed_v1_Dispatcher<__Handler> {
+    inner: Box<__Handler>,
+}
+
+impl<__Handler: signed_signed_v1> signed_signed_v1_Dispatcher<__Handler> {
+    pub fn new(inner: Box<__Handler>) -> Self {
+        Self { inner }
+    }
+}
+
+#[async_trait::async_trait]
+impl<__Handler: signed_signed_v1> ::thruput_rpc_api::RpcHandler
+for signed_signed_v1_Dispatcher<__Handler> {
+    fn prog_vers(&self) -> ::thruput_rpc_api::ProgVers {
+        ::thruput_rpc_api::ProgVers::new(0x20000004, 1)
+    }
+    async fn dispatch(
+        &self,
+        proc: u32,
+        data: &[u8],
+    ) -> Result<Vec<u8>, ::thruput_rpc_api::RpcError> {
+        match proc {
+            // submit_signed
+            1 => {
+                let args: (xdrs::Untrusted<SignedRequest>, u32) = xdrs::txs::decode(data)
+                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                let res = self
+                    .inner
+                    .submit_signed(args.0, args.1)
+                    .await
+                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                xdrs::txs::encode(&res)
+                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+            }
+            _ => Err(::thruput_rpc_api::RpcError::InvalidProcedure),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct signed_signed_v1_Client {
+    handle: ::std::sync::Arc<dyn ::thruput_rpc_api::RpcSender>,
+}
+
+impl signed_signed_v1_Client {
+    pub fn new(handle: ::std::sync::Arc<dyn ::thruput_rpc_api::RpcSender>) -> Self {
+        Self { handle }
+    }
+    fn prog_vers() -> ::thruput_rpc_api::ProgVers {
+        ::thruput_rpc_api::ProgVers::new(0x20000004, 1)
+    }
+    // SAFETY: the call future is awaited within this method, so it lives in
+    // this method's future along with `out` and `decode`. Once that is
+    // polled it is pinned, so neither can be freed without the call future
+    // being dropped first. Decoding never blocks.
+    pub async fn submit_signed(
+        &self,
+        arg0: &(impl xdrs::EncodesAs<SignedRequest> + ?Sized),
+        arg1: u32,
+    ) -> Result<xdrs::Untrusted<Ruling>, ::thruput_rpc_api::RpcError> {
+        let mut call = self.handle.call_buf();
+        call.append_with(|buf| {
+                let mut w = xdrs::txs::buf_writer::BufWriter::from(
+                    ::core::mem::take(buf),
+                );
+                let r = xdrs::write_xdr(&(arg0, arg1), &mut w);
+                *buf = w.into();
+                r
+            })
+            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+        let mut out = ::core::option::Option::None;
+        let mut decode = |
+            reply: &[u8],
+        | -> ::core::result::Result<(), ::thruput_rpc_api::RpcError> {
+            out = ::core::option::Option::Some(
+                xdrs::txs::decode(reply)
+                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?,
+            );
+            Ok(())
+        };
+        unsafe { self.handle.send_call_decoded(Self::prog_vers(), 1, call, &mut decode) }
+            .await?;
+        out.ok_or(::thruput_rpc_api::RpcError::SystemError)
+    }
+}
+
+impl From<::std::sync::Arc<dyn ::thruput_rpc_api::RpcSender>>
+for signed_signed_v1_Client {
+    fn from(handle: ::std::sync::Arc<dyn ::thruput_rpc_api::RpcSender>) -> Self {
+        Self::new(handle)
+    }
+}

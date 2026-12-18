@@ -390,11 +390,20 @@ pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let krate = attrs.crate_path();
     let impls = read_data(input, &attrs)?;
 
+    // An untrusted type implements the same methods under another trait,
+    // which only `Untrusted<Self>`'s `ReadXDR` calls.
+    let read_trait = if attrs.untrusted {
+        quote! { pub use #krate::untrusted::ReadUntrustedXDR as ReadXDR; }
+    } else {
+        quote! { pub use #krate::read_xdr::ReadXDR; }
+    };
+
     Ok(quote! {
         const _: () = {
             mod __xdrs {
                 pub use #krate::discrim::XDRDiscriminant;
-                pub use #krate::read_xdr::{Init, ReadXDR, Slot, in_place, read_xdr};
+                #read_trait
+                pub use #krate::read_xdr::{Init, Slot, in_place, read_xdr};
                 pub use #krate::serialize::reader::{Reader, ReadError, ReadResult};
             }
 

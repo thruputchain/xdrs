@@ -229,6 +229,7 @@ them from the output, along with any comment line that held only markers.
 | `#[rust(no_debug)]` | enum, struct, union, newtype | Leave out `Debug`. Inline types defined within do not inherit this. |
 | `#[rust(no_eq)]` | enum, struct, union, newtype | Derive only `Clone`, `Debug`, `PartialEq` and `PartialOrd` |
 | `#[rust(private_inner)]` | newtype | Keep the wrapped value to the crate: no `From`, `Deref` or `DerefMut`, and `new` and `into_inner` are `pub(crate)`. See below. |
+| `#[rust(untrusted)]` | struct, union | Decode only as `xdrs::Untrusted<T>`, which yields the value through `Validate`. See below. |
 | `#[doc(hidden)]` | anywhere | Emit `#[doc(hidden)]` after the comment |
 
 `--recursive_type T` boxes `T` everywhere, as `#[rust(box_ptr)]` does for
@@ -247,6 +248,25 @@ exactly as it does without the marker.
 
 A fixed opaque newtype with the marker also loses `AsRef<[u8]>` and the
 conversion from a borrowed array. It still decodes in place, as `&NAME`.
+
+`#[rust(untrusted)]` is for a value that comes off the wire and must be
+checked before it is used, such as a request signed by its sender. The type
+is derived with `#[xdr(untrusted)]`, so `T` itself has no `ReadXDR`: only
+`xdrs::Untrusted<T>` decodes, and the `T` comes out of it through
+`Untrusted::validate`, with a `T: xdrs::Validate<Ctx>` impl that the crate
+using the type provides. It still encodes as before, and so does
+`Untrusted<T>`, which can be hashed or relayed without being checked. In a
+procedure of the same file, the type is wrapped where that side decodes it:
+the handler trait takes `xdrs::Untrusted<T>` for an argument, and the client
+returns `xdrs::Untrusted<T>` for a result. Where a side encodes it, it takes
+anything that encodes like `T`, as usual.
+
+The marker goes on the outermost type, the one a procedure takes or
+returns. A field, arm or typedef of the same file cannot hold the type,
+since its decoder would need the reader `T` does not have. The generator
+sees only the file it compiles, so a procedure that names an untrusted type
+from another file is not wrapped, and its dispatcher or client fails to
+compile instead.
 
 ## The generated Rust
 

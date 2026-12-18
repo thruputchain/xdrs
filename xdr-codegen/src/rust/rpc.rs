@@ -77,15 +77,29 @@ impl Gen<'_> {
                 .iter()
                 .map(|t| self.type_spec(t, "", proc.name.span, Default::default()))
                 .collect();
+            // The server decodes the arguments and the client the result, so
+            // there an untrusted type comes wrapped. Where a side encodes, it
+            // takes anything that encodes like the type, as for any other.
+            let server_args: Vec<TokenStream> = proc
+                .args
+                .iter()
+                .zip(&args)
+                .map(|(t, rust)| self.wrap_untrusted(t, rust))
+                .collect();
+            let client_result = match &proc.result {
+                Some(t) => self.wrap_untrusted(t, &result),
+                None => result.clone(),
+            };
             let arg_names: Vec<_> = (0..args.len()).map(|i| format_ident!("arg{i}")).collect();
             let indices = (0..args.len()).map(syn::Index::from);
             let proc_comment = Comment::parse(&proc.comment);
             self.no_private_inner(&proc_comment, proc.name.span);
+            self.no_untrusted(&proc_comment, proc.name.span);
             let doc = proc_comment.attrs();
 
             trait_fns.push(quote! {
                 #doc
-                fn #name(&self, #(#arg_names: #args),*)
+                fn #name(&self, #(#arg_names: #server_args),*)
                     -> impl ::core::future::Future<
                         Output = Result<impl xdrs::EncodesAs<#result>, #api::ProgramError>,
                     > + Send;
@@ -96,7 +110,7 @@ impl Gen<'_> {
             dispatch_arms.push(quote! {
                 #label
                 #number => {
-                    let args: (#(#args,)*) = xdrs::txs::decode(data)
+                    let args: (#(#server_args,)*) = xdrs::txs::decode(data)
                         .map_err(|_| #api::RpcError::GarbageArguments)?;
                     let res = self.inner.#name(#(args.#indices),*).await
                         .map_err(|_| #api::RpcError::SystemError)?;
@@ -119,7 +133,7 @@ impl Gen<'_> {
             ]);
             client_fns.push(quote! {
                 #safety
-                pub async fn #name(&self, #(#arg_names: #client_args),*) -> Result<#result, #api::RpcError> {
+                pub async fn #name(&self, #(#arg_names: #client_args),*) -> Result<#client_result, #api::RpcError> {
                     // Encode the arguments straight into the call buffer, so
                     // the driver frames the call in place.
                     let mut call = self.handle.call_buf();
@@ -210,6 +224,19 @@ impl Gen<'_> {
                 }
             }
         });
+    }
+}
+
+impl Gen<'_> {
+    /// `xdrs::Untrusted<RUST>` if `t` is one of the file's untrusted types,
+    /// or else `rust`.
+    fn wrap_untrusted(&self, t: &TypeSpec, rust: &TokenStream) -> TokenStream {
+        match t {
+            TypeSpec::Named(i) if self.untrusted.contains(&i.name) => {
+                quote! { xdrs::Untrusted<#rust> }
+            }
+            _ => rust.clone(),
+        }
     }
 }
 

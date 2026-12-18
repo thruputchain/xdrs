@@ -195,6 +195,10 @@ name = "enums"
 required-features = ["alloc", "derive"]
 
 [[test]]
+name = "untrusted"
+required-features = ["alloc", "derive"]
+
+[[test]]
 name = "structs"
 required-features = ["alloc", "derive"]
 

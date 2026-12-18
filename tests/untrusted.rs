@@ -1,0 +1,106 @@
+//! `#[xdr(untrusted)]`: only `Untrusted<T>` decodes, and the `T` comes out
+//! only through `Validate`.
+
+#[cfg(feature = "repr")]
+#[allow(unused_imports)]
+use xdrs::xdr_repr::*;
+use xdrs::{BytesM, ReadXDR, Untrusted, Validate, WriteXDR, txs};
+
+#[derive(Clone, Debug, PartialEq, ReadXDR, WriteXDR)]
+#[cfg_attr(feature = "repr", derive(xdrs::XDR))]
+#[xdr(untrusted)]
+struct Envelope {
+    signer: u32,
+    signature: [u8; 4],
+    body: BytesM<64>,
+}
+
+#[derive(Clone, Debug, PartialEq, ReadXDR, WriteXDR)]
+#[cfg_attr(feature = "repr", derive(xdrs::XDR))]
+#[xdr(untrusted, discriminant = "bool")]
+#[repr(i32)]
+enum Reply {
+    TRUE { body: BytesM<64> } = true as i32,
+    FALSE = false as i32,
+}
+
+struct Keys(Vec<(u32, [u8; 4])>);
+
+impl Validate<Keys> for Envelope {
+    type Error = &'static str;
+    fn validate(&self, keys: &Keys) -> Result<(), &'static str> {
+        match keys.0.iter().find(|(id, _)| *id == self.signer) {
+            Some((_, key)) if *key == self.signature => Ok(()),
+            Some(_) => Err("bad signature"),
+            None => Err("unknown signer"),
+        }
+    }
+}
+
+impl Validate<()> for Reply {
+    type Error = &'static str;
+    fn validate(&self, _: &()) -> Result<(), &'static str> {
+        match self {
+            Reply::TRUE { body } if body.is_empty() => Err("empty body"),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn envelope(signer: u32, signature: [u8; 4]) -> Envelope {
+    Envelope {
+        signer,
+        signature,
+        body: vec![1, 2, 3].try_into().unwrap(),
+    }
+}
+
+#[test]
+fn untrusted_encodes_like_the_value() {
+    let e = envelope(7, *b"key7");
+    assert_eq!(
+        txs::encode(&e).unwrap(),
+        txs::encode(&Untrusted::new(e)).unwrap()
+    );
+}
+
+#[test]
+fn struct_decodes_only_through_validate() {
+    let keys = Keys(vec![(7, *b"key7")]);
+    let good = txs::encode(&envelope(7, *b"key7")).unwrap();
+    let u: Untrusted<Envelope> = txs::decode(&good).unwrap();
+    assert_eq!(u.validate(&keys), Ok(envelope(7, *b"key7")));
+
+    let bad = txs::encode(&envelope(7, *b"nope")).unwrap();
+    let u: Untrusted<Envelope> = txs::decode(&bad).unwrap();
+    assert_eq!(u.validate(&keys), Err("bad signature"));
+}
+
+#[test]
+fn struct_decodes_in_place_inside_a_box() {
+    // `Box<T>` decodes `T` in place, which runs the derived in-place reader
+    // under the other trait.
+    let bytes = txs::encode(&envelope(7, *b"key7")).unwrap();
+    let u: Box<Untrusted<Envelope>> = txs::decode(&bytes).unwrap();
+    assert_eq!(
+        u.validate(&Keys(vec![(7, *b"key7")])),
+        Ok(envelope(7, *b"key7"))
+    );
+}
+
+#[test]
+fn union_decodes_only_through_validate() {
+    let empty = Reply::TRUE {
+        body: BytesM::default(),
+    };
+    let u: Untrusted<Reply> = txs::decode(&txs::encode(&empty).unwrap()).unwrap();
+    assert_eq!(u.validate(&()), Err("empty body"));
+
+    let u: Untrusted<Reply> = txs::decode(&txs::encode(&Reply::FALSE).unwrap()).unwrap();
+    assert_eq!(u.validate(&()), Ok(Reply::FALSE));
+}
+
+#[test]
+fn bad_bytes_are_still_rejected_at_decode() {
+    assert!(txs::decode::<Untrusted<Reply>>(&[0, 0, 0, 2]).is_err());
+}

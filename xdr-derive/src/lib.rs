@@ -218,6 +218,10 @@ pub fn derive_write_xdr(input: TokenStream) -> TokenStream {
 /// - `#[xdr(bound(read = "Predicates"))]` - Add where-clause predicates to the
 ///   generated impl, as for `WriteXDR`. The predicates may name the reader
 ///   lifetime `'_r`, for example `#[xdr(bound(read = "Vec<T>: ReadXDR<'_r>"))]`.
+/// - `#[xdr(untrusted)]` - Implement the reader for `xdrs::Untrusted<Self>`
+///   instead of `Self`, so the value can be decoded only wrapped, and comes
+///   out only through `Untrusted::validate`. `WriteXDR` is unaffected, and a
+///   type with a field of this type cannot derive `ReadXDR`.
 /// - `#[xdr(crate = "path::to::xdrs")]` - Override the path to the `xdrs` crate
 ///   (useful when re-exporting from another crate).
 ///

@@ -255,3 +255,27 @@ program check {
     double ratio(float, Reading) = 7;
   } = 1;
 } = 0x20000003;
+
+// A request signed by its sender, which a server must check before it reads
+// it.
+// #[rust(untrusted)]
+struct SignedRequest {
+  unsigned int signer;
+  opaque signature[4];
+  Tx tx;
+};
+
+// A reply the client must check against its request.
+// #[rust(untrusted)]
+union Ruling switch (bool accepted) {
+case TRUE:
+  Hash hash;
+case FALSE:
+  void;
+};
+
+program signed {
+  version signed_v1 {
+    Ruling submit_signed(SignedRequest, unsigned int) = 1;
+  } = 1;
+} = 0x20000004;

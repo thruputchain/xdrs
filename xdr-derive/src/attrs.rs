@@ -26,6 +26,10 @@ pub(crate) struct InputAttrs {
     /// Where-clause predicates to add to the derived impls:
     /// `#[xdr(bound(write = "...", read = "..."))]`.
     pub bound: BoundAttrs,
+
+    /// `#[xdr(untrusted)]`: `ReadXDR` decodes only `Untrusted<Self>`, not
+    /// `Self`. `WriteXDR` is unaffected.
+    pub untrusted: bool,
 }
 
 /// Where-clause predicates for the `WriteXDR` and `ReadXDR` impls, each

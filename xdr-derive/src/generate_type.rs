@@ -25,6 +25,11 @@ struct Attrs {
     // change the XDR definition.
     #[allow(dead_code)]
     bound: Option<darling::util::Ignored>,
+
+    // The encoding derives' `untrusted`. It changes which Rust type decodes,
+    // not the XDR definition.
+    #[allow(dead_code)]
+    untrusted: Option<darling::util::Ignored>,
 }
 
 #[derive(Clone, Debug, Default, FromDeriveInput)]

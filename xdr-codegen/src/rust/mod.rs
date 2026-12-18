@@ -20,7 +20,7 @@ mod comment;
 mod rpc;
 mod union;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use proc_macro2::{Span as Pm2Span, TokenStream};
 use quote::{format_ident, quote};
@@ -49,11 +49,14 @@ pub fn generate(spec: &Spec, options: &Options) -> Result<String, Vec<Diagnostic
     let mut aliases = HashMap::new();
     let mut members = HashMap::new();
     collect_names(&spec.items, &mut consts, &mut aliases, &mut members);
+    let mut untrusted = HashSet::new();
+    collect_untrusted(&spec.items, &mut untrusted);
     let mut g = Gen {
         options,
         consts,
         aliases,
         members,
+        untrusted,
         items: Vec::new(),
         diags: Vec::new(),
     };
@@ -120,6 +123,22 @@ fn collect_names(
     }
 }
 
+/// Collects the names of the file's structs and unions marked
+/// `#[rust(untrusted)]`.
+fn collect_untrusted(items: &[Item], untrusted: &mut HashSet<String>) {
+    for item in items {
+        match &item.kind {
+            ItemKind::Struct(Named { name, .. }) | ItemKind::Union(Named { name, .. })
+                if Comment::parse(&item.comment).markers.untrusted =>
+            {
+                untrusted.insert(name.name.clone());
+            }
+            ItemKind::Namespace(ns) => collect_untrusted(&ns.body, untrusted),
+            _ => {}
+        }
+    }
+}
+
 fn print(tokens: &TokenStream) -> String {
     let file: syn::File = match syn::parse2(tokens.clone()) {
         Ok(file) => file,
@@ -145,6 +164,8 @@ pub(crate) struct Gen<'o> {
     aliases: HashMap<String, TypeSpec>,
     /// The members of the file's named enums, each with its enum's name.
     members: HashMap<String, Ident>,
+    /// The file's structs and unions marked `#[rust(untrusted)]`.
+    untrusted: HashSet<String>,
     /// Top-level Rust items, each printed separately.
     items: Vec<TokenStream>,
     diags: Vec<Diagnostic>,
@@ -281,7 +302,10 @@ impl Gen<'_> {
         };
         let serde = self.attr("serde", &quote! { derive(Serialize, Deserialize) });
         let xdrs = self.attr("xdrs", &xdrs_derive);
-        quote! { #serde #xdrs }
+        let untrusted = markers
+            .untrusted
+            .then(|| self.attr("xdrs", &quote! { xdr(untrusted) }));
+        quote! { #serde #xdrs #untrusted }
     }
 
     fn schema_derive(&self) -> TokenStream {
@@ -437,6 +461,7 @@ impl Gen<'_> {
                 // with the type that carries it.
                 let markers = Markers {
                     no_debug: false,
+                    untrusted: false,
                     ..markers
                 };
                 let comment = Comment::with_markers(markers);
@@ -470,6 +495,18 @@ impl Gen<'_> {
         markers: Markers,
     ) -> TokenStream {
         let elem = |g: &mut Self, t: &TypeSpec| {
+            if let TypeSpec::Named(i) = t
+                && g.untrusted.contains(&i.name)
+            {
+                g.error(
+                    i.span,
+                    format!(
+                        "`{}` is `#[rust(untrusted)]`, so it can only be a procedure's \
+                         argument or result",
+                        i.name
+                    ),
+                );
+            }
             let rust = g.type_spec(t, inline_name, span, markers);
             if g.boxed(t, inline_name, boxed) {
                 quote! { Box<#rust> }
@@ -546,14 +583,17 @@ impl Gen<'_> {
         let comment = Comment::parse(&item.comment);
         match &item.kind {
             ItemKind::Typedef(decl) if comment.markers.newtype => {
+                self.no_untrusted(&comment, decl.name.span);
                 self.newtype(decl, item.span, &comment);
             }
             ItemKind::Typedef(decl) => {
                 self.no_private_inner(&comment, decl.name.span);
+                self.no_untrusted(&comment, decl.name.span);
                 self.typedef(decl, item.span, &comment);
             }
             ItemKind::Enum(Named { name, body }) => {
                 self.no_private_inner(&comment, name.span);
+                self.no_untrusted(&comment, name.span);
                 self.enum_def(&name.name, name.span, body, &comment);
             }
             ItemKind::Struct(Named { name, body }) => {
@@ -566,10 +606,12 @@ impl Gen<'_> {
             }
             ItemKind::Const(c) => {
                 self.no_private_inner(&comment, c.name.span);
+                self.no_untrusted(&comment, c.name.span);
                 self.constant(c, &comment);
             }
             ItemKind::Program(p) => {
                 self.no_private_inner(&comment, p.name.span);
+                self.no_untrusted(&comment, p.name.span);
                 self.program(p, &comment);
             }
             ItemKind::Namespace(ns) => self.items(&ns.body),
@@ -585,6 +627,14 @@ impl Gen<'_> {
                 span,
                 "`#[rust(private_inner)]` goes on a typedef marked `#[rust(newtype)]`",
             );
+        }
+    }
+
+    /// Rejects `#[rust(untrusted)]` in the comment of anything but a struct
+    /// or union, where it would otherwise be dropped without effect.
+    pub(super) fn no_untrusted(&mut self, comment: &Comment, span: Span) {
+        if comment.markers.untrusted {
+            self.error(span, "`#[rust(untrusted)]` goes on a struct or union");
         }
     }
 
@@ -859,6 +909,7 @@ impl Gen<'_> {
             let Some(decl) = &member.decl else { continue };
             let field_comment = Comment::parse(&member.comment);
             self.no_private_inner(&field_comment, decl.name.span);
+            self.no_untrusted(&field_comment, decl.name.span);
             let inline_name = format!("{name}_{}", decl.name.name);
             let ty = self.decl_type(
                 &decl.ty,
@@ -921,6 +972,7 @@ impl Gen<'_> {
         for member in &body.members {
             let member_comment = Comment::parse(&member.comment);
             self.no_private_inner(&member_comment, member.name.span);
+            self.no_untrusted(&member_comment, member.name.span);
             let doc = member_comment.attrs();
             let ident = self.name(&member.name);
             let value = self.member_value(&member.value, body);

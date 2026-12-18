@@ -740,3 +740,147 @@ mod tests {
         assert_eq!(sample.count.n(), 1);
     }
 }
+
+/// `#[rust(untrusted)]`: the server takes a `SignedRequest` only wrapped, and
+/// reads it only once `Validate` passes. The client gets the `Ruling` back
+/// wrapped too, and checks it against its request.
+///
+/// The type itself has no reader:
+///
+/// ```compile_fail,E0277
+/// let _: thruput_xdrc_check::SignedRequest = xdrs::txs::decode(&[]).unwrap();
+/// ```
+#[derive(Debug)]
+pub struct SignedServer {
+    /// Each signer's key: here the "signature" must equal it.
+    pub keys: Vec<(u32, [u8; 4])>,
+}
+
+impl xdrs::Validate<SignedServer> for SignedRequest {
+    type Error = &'static str;
+    fn validate(&self, server: &SignedServer) -> Result<(), &'static str> {
+        match server.keys.iter().find(|(id, _)| *id == self.signer) {
+            Some((_, key)) if *key == self.signature => Ok(()),
+            Some(_) => Err("bad signature"),
+            None => Err("unknown signer"),
+        }
+    }
+}
+
+/// A client checks a ruling against the transaction it asked about.
+impl xdrs::Validate<Tx> for Ruling {
+    type Error = &'static str;
+    fn validate(&self, tx: &Tx) -> Result<(), &'static str> {
+        match self {
+            Ruling::TRUE { hash } if *hash != tx.hash => Err("ruling for another transaction"),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[allow(refining_impl_trait)]
+impl signed_signed_v1 for SignedServer {
+    async fn submit_signed(
+        &self,
+        request: xdrs::Untrusted<SignedRequest>,
+        tip: u32,
+    ) -> Result<Ruling, ProgramError> {
+        Ok(match request.validate(self) {
+            Ok(request) if tip > 0 => Ruling::TRUE {
+                hash: request.tx.hash,
+            },
+            _ => Ruling::FALSE,
+        })
+    }
+}
+
+#[cfg(test)]
+mod untrusted {
+    use super::*;
+    use core::pin::pin;
+    use core::task::{Context, Poll, Waker};
+    use thruput_rpc_api::{CallBuf, ProgVers, RpcHandler, RpcResponse, RpcSender};
+
+    struct Loopback(signed_signed_v1_Dispatcher<SignedServer>);
+
+    #[async_trait::async_trait]
+    impl RpcSender for Loopback {
+        fn call_buf(&self) -> CallBuf {
+            CallBuf::new()
+        }
+
+        async fn send_call(
+            &self,
+            progvers: ProgVers,
+            proc: u32,
+            call: CallBuf,
+        ) -> Result<RpcResponse, RpcError> {
+            assert_eq!(progvers, self.0.prog_vers());
+            Ok(RpcResponse::from_payload(
+                self.0.dispatch(proc, call.payload()).await?,
+            ))
+        }
+    }
+
+    fn block_on<F: Future>(f: F) -> F::Output {
+        let mut f = pin!(f);
+        let mut cx = Context::from_waker(Waker::noop());
+        loop {
+            if let Poll::Ready(out) = f.as_mut().poll(&mut cx) {
+                return out;
+            }
+        }
+    }
+
+    fn client() -> signed_signed_v1_Client {
+        let server = SignedServer {
+            keys: vec![(7, *b"key7")],
+        };
+        signed_signed_v1_Client::new(Arc::new(Loopback(signed_signed_v1_Dispatcher::new(
+            Box::new(server),
+        ))))
+    }
+
+    fn request(signer: u32, signature: [u8; 4]) -> SignedRequest {
+        let tx = Tx {
+            seq: 7,
+            memo: Default::default(),
+            note: Default::default(),
+            hash: Hash::new([9; 32]),
+            digest: [1; 32],
+            sig: [2; SIG_SIZE as usize],
+        };
+        SignedRequest {
+            signer,
+            signature,
+            tx,
+        }
+    }
+
+    #[test]
+    fn signed_requests_are_checked_on_both_sides() {
+        let client = client();
+        block_on(async {
+            let good = request(7, *b"key7");
+            let ruling = client.submit_signed(&good, 1).await.unwrap();
+            assert_eq!(
+                ruling.validate(&good.tx),
+                Ok(Ruling::TRUE { hash: good.tx.hash })
+            );
+
+            // The client can forward an unchecked request as it is.
+            let relayed = xdrs::Untrusted::new(request(7, *b"nope"));
+            let ruling = client.submit_signed(&relayed, 1).await.unwrap();
+            assert_eq!(ruling.validate(&good.tx), Ok(Ruling::FALSE));
+
+            // A ruling about another transaction fails the client's check.
+            let mut other = good.tx.clone();
+            other.hash = Hash::new([8; 32]);
+            let ruling = client.submit_signed(&good, 1).await.unwrap();
+            assert_eq!(
+                ruling.validate(&other),
+                Err("ruling for another transaction")
+            );
+        });
+    }
+}

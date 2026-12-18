@@ -36,6 +36,9 @@ pub(crate) struct Markers {
     pub(crate) private_inner: bool,
     /// `#[doc(hidden)]`: hide the item from rustdoc.
     pub(crate) doc_hidden: bool,
+    /// `#[rust(untrusted)]` on a struct or union: only `Untrusted<Self>`
+    /// decodes, and procedures take or return it wrapped where they decode it.
+    pub(crate) untrusted: bool,
 }
 
 /// Sets the flag for a marker.
@@ -51,6 +54,7 @@ const MARKERS: &[(&str, SetMarker)] = &[
     ("#[rust(no_eq)]", |m| m.no_eq = true),
     ("#[rust(private_inner)]", |m| m.private_inner = true),
     ("#[doc(hidden)]", |m| m.doc_hidden = true),
+    ("#[rust(untrusted)]", |m| m.untrusted = true),
 ];
 
 /// A comment, as the generated code shows it.
