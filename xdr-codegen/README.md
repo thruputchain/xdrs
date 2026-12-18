@@ -199,7 +199,7 @@ Each kind of definition takes its comment from particular tokens:
 | Definition | Comment |
 |---|---|
 | `typedef`, `const` | The leading comment of the keyword, then the trailing comment of the `;`. So `typedef T X; // #[rust(newtype)]` gets its marker. |
-| `enum`, `struct`, `union` | The leading comment of the keyword. A comment after the closing `};` is dropped. |
+| `enum`, `struct`, `union` | The leading comment of the keyword. A comment after the closing `};` is dropped; `#[rust(untrusted)]` there is an error, since dropping it would leave the ordinary decoder in place. |
 | Struct field, union arm | The leading comment of the declaration, then the trailing comment of its `;` |
 | Enum member | The leading comment of its name, then the trailing comments of its value and of the following `,` |
 | Procedure | The leading comment of its result type, then the trailing comment of its `;` |
@@ -229,6 +229,7 @@ them from the output, along with any comment line that held only markers.
 | `#[rust(no_debug)]` | enum, struct, union, newtype | Leave out `Debug`. Inline types defined within do not inherit this. |
 | `#[rust(no_eq)]` | enum, struct, union, newtype | Derive only `Clone`, `Debug`, `PartialEq` and `PartialOrd` |
 | `#[rust(private_inner)]` | newtype | Keep the wrapped value to the crate: no `From`, `Deref` or `DerefMut`, and `new` and `into_inner` are `pub(crate)`. See below. |
+| `#[rust(untrusted)]` | struct, union | Decode only as `xdrs::Untrusted<T>`, which yields the value through `Validate`. See below. |
 | `#[doc(hidden)]` | anywhere | Emit `#[doc(hidden)]` after the comment |
 
 `--recursive_type T` boxes `T` everywhere, as `#[rust(box_ptr)]` does for
@@ -247,6 +248,29 @@ exactly as it does without the marker.
 
 A fixed opaque newtype with the marker also loses `AsRef<[u8]>` and the
 conversion from a borrowed array. It still decodes in place, as `&NAME`.
+
+`#[rust(untrusted)]` is for a value that comes off the wire and must be
+checked before it is used, such as a request signed by its sender. The type
+is derived with `#[xdr(untrusted)]`, so `T` itself has no `ReadXDR`: only
+`xdrs::Untrusted<T>` decodes, and the `T` comes out of it through
+`Untrusted::validate`, with a `T: xdrs::Validate<Ctx>` impl that the crate
+using the type provides. It still encodes as before, and so does
+`Untrusted<T>`, which can be hashed or relayed without being checked.
+
+Procedures need no marker. Where a side decodes a value, the generated code
+names its type `xdrs::Decoded<T>`: the handler trait's arguments and the
+client's results, unless they are scalars. `Decoded<T>` is `T`, or
+`Untrusted<T>` for a type derived with `#[xdr(untrusted)]`, so rustc, not the
+generator, decides which, and a procedure in one file can take an untrusted
+type from another. An implementation can name either type: `CoordCard` for
+`xdrs::Decoded<CoordCard>`, `xdrs::Untrusted<SignedRequest>` for
+`xdrs::Decoded<SignedRequest>`. Where a side encodes a value, it takes
+anything that encodes like `T`, as usual.
+
+The marker goes on the outermost type, the one a procedure takes or
+returns. A field or arm cannot hold the type, since its decoder would need
+the reader `T` does not have. Within one file the generator reports that;
+across files, the derived reader fails to compile.
 
 ## The generated Rust
 
@@ -271,7 +295,7 @@ The module is written to be included in a crate that provides:
 | `struct` | A `#[repr(C)]` struct with `pub` fields |
 | `union` | A `#[repr(i32)] #[non_exhaustive]` enum with one variant per case label, and an accessor named after the switch variable that returns the discriminant |
 | An inline `struct`, `union` or `enum` | A type named `PARENT_FIELD`, emitted before its parent |
-| `program` | For each version `V` of program `P`: a handler trait `P_V`, `P_V_Dispatcher` and `P_V_Client`, against `thruput_rpc_api` |
+| `program` | For each version `V` of program `P`: a handler trait `P_V`, `P_V_Dispatcher` and `P_V_Client`, against `thruput_rpc_api`. Decoded non-scalar values are typed `xdrs::Decoded<T>`. |
 
 Some details of unions:
 

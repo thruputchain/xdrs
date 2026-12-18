@@ -117,6 +117,20 @@ fn const_takes_leading_and_trailing_comments() {
 }
 
 #[test]
+fn untrusted_marker_after_the_closing_brace_is_an_error() {
+    assert_eq!(
+        errors("struct S { int a; }; // #[rust(untrusted)]\n"),
+        "t.x:1:20: error: a comment after `};` is dropped, so `#[rust(untrusted)]` has no \
+         effect here; put it in the comment before `struct`\n"
+    );
+    assert_eq!(
+        errors("union U switch (int k) { case 0: void; }; /* #[rust(untrusted)] */\n"),
+        "t.x:1:41: error: a comment after `};` is dropped, so `#[rust(untrusted)]` has no \
+         effect here; put it in the comment before `union`\n"
+    );
+}
+
+#[test]
 fn struct_takes_only_its_leading_comment() {
     let item = only("// Doc.\nstruct S { int a; }; // dropped\n");
     assert_eq!(item.comment, "// Doc.\n");

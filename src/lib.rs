@@ -8,6 +8,10 @@
 //! - Trait [`EncodesAs`], for declaring that a type encodes to the same bytes
 //!   as some XDR type, so it can be passed where that type is expected.
 //!
+//! - Type [`Untrusted`] and trait [`Validate`], for values that must be
+//!   checked before they are used: a type derived with `#[xdr(untrusted)]`
+//!   decodes only as `Untrusted<T>`, which yields the `T` through `Validate`.
+//!
 //! - Types [`ChunkedBytes`] and [`ChunkedVec`], which encode data held in
 //!   separate chunks like one `BytesM` or `VecM`, without first copying the
 //!   chunks together.
@@ -93,6 +97,7 @@ extern crate alloc;
 pub mod discrim;
 pub mod encodes_as;
 pub mod read_xdr;
+pub mod untrusted;
 pub mod write_xdr;
 
 // Variable-length data written from separate chunks
@@ -115,6 +120,7 @@ pub use chunked::*;
 pub use discrim::*;
 pub use encodes_as::*;
 pub use read_xdr::*;
+pub use untrusted::{Decoded, FromWire, Untrusted, Validate};
 pub use write_xdr::*;
 
 pub use serialize::reader::ReadError;

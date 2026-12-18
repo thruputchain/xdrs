@@ -11,6 +11,10 @@
 //! - `P_V_Client`, with an async method per procedure that encodes the
 //!   arguments, sends the call and decodes the reply. Scalar arguments go
 //!   by value; others are borrowed as anything that encodes like them.
+//!
+//! A non-scalar value that a side decodes, a handler's argument or a
+//! client's result, is typed `xdrs::Decoded<T>`, which is `xdrs::Untrusted<T>`
+//! for a type derived with `#[xdr(untrusted)]` and `T` for any other.
 
 use std::collections::HashSet;
 
@@ -77,15 +81,30 @@ impl Gen<'_> {
                 .iter()
                 .map(|t| self.type_spec(t, "", proc.name.span, Default::default()))
                 .collect();
+            // The server decodes the arguments and the client the result, as
+            // `xdrs::Decoded<T>`: `T`, or `Untrusted<T>` for a type derived with
+            // `#[xdr(untrusted)]`, in whichever file it is defined. Where a
+            // side encodes, it takes anything that encodes like `T`.
+            let server_args: Vec<TokenStream> = proc
+                .args
+                .iter()
+                .zip(&args)
+                .map(|(t, rust)| decoded(t, rust))
+                .collect();
+            let client_result = match &proc.result {
+                Some(t) => decoded(t, &result),
+                None => result.clone(),
+            };
             let arg_names: Vec<_> = (0..args.len()).map(|i| format_ident!("arg{i}")).collect();
             let indices = (0..args.len()).map(syn::Index::from);
             let proc_comment = Comment::parse(&proc.comment);
             self.no_private_inner(&proc_comment, proc.name.span);
+            self.no_untrusted(&proc_comment, proc.name.span);
             let doc = proc_comment.attrs();
 
             trait_fns.push(quote! {
                 #doc
-                fn #name(&self, #(#arg_names: #args),*)
+                fn #name(&self, #(#arg_names: #server_args),*)
                     -> impl ::core::future::Future<
                         Output = Result<impl xdrs::EncodesAs<#result>, #api::ProgramError>,
                     > + Send;
@@ -96,7 +115,7 @@ impl Gen<'_> {
             dispatch_arms.push(quote! {
                 #label
                 #number => {
-                    let args: (#(#args,)*) = xdrs::txs::decode(data)
+                    let args: (#(#server_args,)*) = xdrs::txs::decode(data)
                         .map_err(|_| #api::RpcError::GarbageArguments)?;
                     let res = self.inner.#name(#(args.#indices),*).await
                         .map_err(|_| #api::RpcError::SystemError)?;
@@ -119,7 +138,7 @@ impl Gen<'_> {
             ]);
             client_fns.push(quote! {
                 #safety
-                pub async fn #name(&self, #(#arg_names: #client_args),*) -> Result<#result, #api::RpcError> {
+                pub async fn #name(&self, #(#arg_names: #client_args),*) -> Result<#client_result, #api::RpcError> {
                     // Encode the arguments straight into the call buffer, so
                     // the driver frames the call in place.
                     let mut call = self.handle.call_buf();
@@ -210,6 +229,16 @@ impl Gen<'_> {
                 }
             }
         });
+    }
+}
+
+/// What a decoder yields for `t`, whose Rust type is `rust`: the scalar
+/// itself, or else `xdrs::Decoded<RUST>`.
+fn decoded(t: &TypeSpec, rust: &TokenStream) -> TokenStream {
+    if is_scalar(t) {
+        rust.clone()
+    } else {
+        quote! { xdrs::Decoded<#rust> }
     }
 }
 

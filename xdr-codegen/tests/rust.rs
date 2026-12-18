@@ -20,6 +20,51 @@ fn error(src: &str) -> String {
 }
 
 #[test]
+fn rejects_misplaced_untrusted() {
+    // Only a struct or union takes the marker.
+    assert_eq!(
+        error("// #[rust(untrusted)]\nenum E { A = 0 };\n"),
+        "t.x:2:6: error: `#[rust(untrusted)]` goes on a struct or union\n"
+    );
+    assert_eq!(
+        error("typedef int T; // #[rust(untrusted)]\n"),
+        "t.x:1:13: error: `#[rust(untrusted)]` goes on a struct or union\n"
+    );
+    assert_eq!(
+        error("struct S {\n  int a; // #[rust(untrusted)]\n};\n"),
+        "t.x:2:7: error: `#[rust(untrusted)]` goes on a struct or union\n"
+    );
+    assert_eq!(
+        error("struct S {\n  void; // #[rust(untrusted)]\n};\n"),
+        "t.x:2:3: error: `#[rust(untrusted)]` goes on a struct or union\n"
+    );
+    assert_eq!(
+        error("union U switch (int k) {\ncase 0:\n  void; // #[rust(untrusted)]\n};\n"),
+        "t.x:3:3: error: `#[rust(untrusted)]` goes on a struct or union\n"
+    );
+    assert_eq!(
+        error("// #[rust(untrusted)]\nnamespace n {\nstruct S { int a; };\n}\n"),
+        "t.x:2:11: error: `#[rust(untrusted)]` goes on a struct or union\n"
+    );
+    // An untrusted type of the file is used only as it comes off the wire.
+    assert_eq!(
+        error(
+            "// #[rust(untrusted)]\nstruct U { int a; };\n\
+             struct S { U u; };\nstruct V { U us<>; };\ntypedef U W;\n"
+        ),
+        "t.x:3:12: error: `U` is `#[rust(untrusted)]`, so it can only be a procedure's argument or result\n\
+         t.x:4:12: error: `U` is `#[rust(untrusted)]`, so it can only be a procedure's argument or result\n\
+         t.x:5:9: error: `U` is `#[rust(untrusted)]`, so it can only be a procedure's argument or result\n"
+    );
+}
+
+#[test]
+fn untrusted_inline_types_do_not_inherit_the_marker() {
+    let out = rust("// #[rust(untrusted)]\nstruct U { struct { int b; } inner; };\n").unwrap();
+    assert_eq!(out.matches("xdr(untrusted)").count(), 1, "{out}");
+}
+
+#[test]
 fn rejects() {
     assert_eq!(
         error("struct S { quadruple q; };\n"),

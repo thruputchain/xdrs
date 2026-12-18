@@ -8,6 +8,10 @@ This package provides:
 - Derive-macros `ReadXDR`, `WriteXDR`, `XDR`, and `ConstWriteXDR`
   (see crate `xdr_derive`)
 
+- Type `Untrusted` and trait `Validate`, for values that must be checked
+  before they are used: a type derived with `#[xdr(untrusted)]` decodes
+  only as `Untrusted<T>`, which yields the `T` through `Validate`
+
 - Traits `serialize::Reader` and `serialize::Writer`, for converting
   between the XDR data model and some serialization format
 

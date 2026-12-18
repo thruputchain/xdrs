@@ -67,6 +67,7 @@ impl Gen<'_> {
         for arm in &body.arms {
             let arm_comment = Comment::parse(&arm.member.comment);
             self.no_private_inner(&arm_comment, arm.member.span);
+            self.no_untrusted(&arm_comment, arm.member.span);
             let payload = match &arm.member.decl {
                 Some(decl) => {
                     let inline_name = format!("{name}_{}", decl.name.name);
