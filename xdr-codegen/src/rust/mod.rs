@@ -17,6 +17,9 @@
 //! RPC programs need `xdrs`, `async_trait` and `thruput_rpc_api` regardless.
 
 mod comment;
+
+/// The marker that makes a struct or union untrusted.
+pub(crate) const UNTRUSTED_MARKER: &str = "#[rust(untrusted)]";
 mod rpc;
 mod union;
 

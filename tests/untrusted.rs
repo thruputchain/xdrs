@@ -138,16 +138,20 @@ struct InPlaceProbe(u32);
 static DECODED_IN_PLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl<'r> xdrs::untrusted::ReadUntrustedXDR<'r> for InPlaceProbe {
-    fn read_xdr<R: xdrs::untrusted::GatedReader<'r>>(r: &mut R) -> xdrs::ReadResult<Self> {
+    fn read_xdr<R: xdrs::Reader<'r>>(
+        r: &mut R,
+        _: xdrs::untrusted::Permit<Self>,
+    ) -> xdrs::ReadResult<Self> {
         xdrs::read_xdr(r).map(InPlaceProbe)
     }
 
-    fn read_xdr_in_place<'s, R: xdrs::untrusted::GatedReader<'r>>(
+    fn read_xdr_in_place<'s, R: xdrs::Reader<'r>>(
         r: &mut R,
         slot: xdrs::Slot<'s, Self>,
+        permit: xdrs::untrusted::Permit<Self>,
     ) -> xdrs::ReadResult<xdrs::Init<'s, Self>> {
         DECODED_IN_PLACE.store(true, std::sync::atomic::Ordering::Relaxed);
-        Ok(slot.write(Self::read_xdr(r)?))
+        Ok(slot.write(Self::read_xdr(r, permit)?))
     }
 }
 
@@ -156,4 +160,19 @@ fn boxed_untrusted_values_decode_in_place() {
     let boxed: Box<Untrusted<InPlaceProbe>> = txs::decode(&[0, 0, 0, 7]).unwrap();
     assert!(DECODED_IN_PLACE.load(std::sync::atomic::Ordering::Relaxed));
     assert_eq!(boxed.into_unvalidated().0, 7);
+}
+
+#[test]
+fn validate_boxed_keeps_the_allocation() {
+    let keys = Keys(vec![(7, *b"key7")]);
+    let bytes = txs::encode(&envelope(7, *b"key7")).unwrap();
+    let boxed: Box<Untrusted<Envelope>> = txs::decode(&bytes).unwrap();
+    let before = &*boxed as *const Untrusted<Envelope> as usize;
+    let checked: Box<Envelope> = boxed.validate_boxed(&keys).unwrap();
+    assert_eq!(&*checked as *const Envelope as usize, before);
+    assert_eq!(*checked, envelope(7, *b"key7"));
+
+    let bad = txs::encode(&envelope(7, *b"nope")).unwrap();
+    let boxed: Box<Untrusted<Envelope>> = txs::decode(&bad).unwrap();
+    assert_eq!(boxed.validate_boxed(&keys), Err("bad signature"));
 }

@@ -199,7 +199,7 @@ Each kind of definition takes its comment from particular tokens:
 | Definition | Comment |
 |---|---|
 | `typedef`, `const` | The leading comment of the keyword, then the trailing comment of the `;`. So `typedef T X; // #[rust(newtype)]` gets its marker. |
-| `enum`, `struct`, `union` | The leading comment of the keyword. A comment after the closing `};` is dropped. |
+| `enum`, `struct`, `union` | The leading comment of the keyword. A comment after the closing `};` is dropped; `#[rust(untrusted)]` there is an error, since dropping it would leave the ordinary decoder in place. |
 | Struct field, union arm | The leading comment of the declaration, then the trailing comment of its `;` |
 | Enum member | The leading comment of its name, then the trailing comments of its value and of the following `,` |
 | Procedure | The leading comment of its result type, then the trailing comment of its `;` |

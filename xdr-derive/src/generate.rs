@@ -399,22 +399,17 @@ pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     });
     // Re-bind `input` with the caller's extra where-clause predicates.
     let input = &with_bound(input, &attrs.bound.read);
-    let impls = read_data(input, &attrs)?;
+    let permit = permit_param(&attrs);
+    let impls = read_data(input, &attrs, &permit)?;
 
     // An untrusted type implements the same methods under another trait,
     // which only `Untrusted<Self>`'s `ReadXDR` calls.
-    // Its methods take only the reader that `Untrusted<Self>`'s `ReadXDR`
-    // makes, so no other caller gets a bare `Self`.
+    // An untrusted type implements the same methods under another trait, with
+    // a `Permit<Self>` that only `Untrusted<Self>`'s `ReadXDR` can make.
     let read_trait = if attrs.untrusted {
-        quote! {
-            pub use #krate::untrusted::ReadUntrustedXDR as ReadXDR;
-            pub use #krate::untrusted::GatedReader as Reader;
-        }
+        quote! { pub use #krate::untrusted::{Permit, ReadUntrustedXDR as ReadXDR}; }
     } else {
-        quote! {
-            pub use #krate::read_xdr::ReadXDR;
-            pub use #krate::serialize::reader::Reader;
-        }
+        quote! { pub use #krate::read_xdr::ReadXDR; }
     };
 
     Ok(quote! {
@@ -423,7 +418,7 @@ pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
                 pub use #krate::discrim::XDRDiscriminant;
                 #read_trait
                 pub use #krate::read_xdr::{Init, Slot, in_place, read_xdr};
-                pub use #krate::serialize::reader::{ReadError, ReadResult};
+                pub use #krate::serialize::reader::{Reader, ReadError, ReadResult};
             }
 
             #impls
@@ -432,20 +427,38 @@ pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     })
 }
 
-fn read_data(input: &syn::DeriveInput, attrs: &InputAttrs) -> Result<TokenStream> {
+/// The parameter the read methods of an untrusted type add: the permit
+/// `Untrusted<Self>`'s `ReadXDR` passes them. Nothing for any other type.
+fn permit_param(attrs: &InputAttrs) -> TokenStream {
+    if attrs.untrusted {
+        quote! { , _: __xdrs::Permit<Self> }
+    } else {
+        quote! {}
+    }
+}
+
+fn read_data(
+    input: &syn::DeriveInput,
+    attrs: &InputAttrs,
+    permit: &TokenStream,
+) -> Result<TokenStream> {
     if let Some(from_type) = attrs.from_type.as_ref().or(attrs.via.as_ref()) {
-        return Ok(read_from_type(input, from_type));
+        return Ok(read_from_type(input, from_type, permit));
     }
 
     match &input.data {
-        syn::Data::Struct(item) => read_struct(input, item),
-        syn::Data::Enum(item) => read_enum(input, item),
+        syn::Data::Struct(item) => read_struct(input, item, permit),
+        syn::Data::Enum(item) => read_enum(input, item, permit),
         _ => err(input, "Can't derive for this item"),
     }
 }
 
 // Target type must impl From<from_type>
-fn read_from_type(input: &syn::DeriveInput, from_type: &syn::Type) -> TokenStream {
+fn read_from_type(
+    input: &syn::DeriveInput,
+    from_type: &syn::Type,
+    permit: &TokenStream,
+) -> TokenStream {
     let ty_ident = &input.ident;
     let (_, ty_generics, where_clause) = input.generics.split_for_impl();
     let generics = modify_for_reader_impl(input.generics.clone());
@@ -453,7 +466,7 @@ fn read_from_type(input: &syn::DeriveInput, from_type: &syn::Type) -> TokenStrea
 
     quote! {
         impl #impl_generics __xdrs::ReadXDR<'_r> for #ty_ident #ty_generics #where_clause {
-            fn read_xdr<__R: __xdrs::Reader<'_r>>(r: &mut __R) -> __xdrs::ReadResult<Self> {
+            fn read_xdr<__R: __xdrs::Reader<'_r>>(r: &mut __R #permit) -> __xdrs::ReadResult<Self> {
                 let from_val: #from_type = __xdrs::read_xdr(r)?;
                 Ok(::core::convert::Into::into(from_val))
             }
@@ -461,7 +474,11 @@ fn read_from_type(input: &syn::DeriveInput, from_type: &syn::Type) -> TokenStrea
     }
 }
 
-fn read_struct(input: &syn::DeriveInput, item: &syn::DataStruct) -> Result<TokenStream> {
+fn read_struct(
+    input: &syn::DeriveInput,
+    item: &syn::DataStruct,
+    permit: &TokenStream,
+) -> Result<TokenStream> {
     let ty_ident = &input.ident;
 
     let (_, ty_generics, where_clause) = input.generics.split_for_impl();
@@ -469,12 +486,12 @@ fn read_struct(input: &syn::DeriveInput, item: &syn::DataStruct) -> Result<Token
     let (impl_generics, _, _) = generics.split_for_impl();
 
     let read_fields = read_fields(&item.fields)?;
-    let read_in_place = read_struct_in_place(input, item)?;
+    let read_in_place = read_struct_in_place(input, item, permit)?;
 
     Ok(quote! {
         impl #impl_generics __xdrs::ReadXDR<'_r> for #ty_ident #ty_generics #where_clause {
             #[cfg_attr(not(target_arch = "riscv32"), inline(always))]
-            fn read_xdr<__R: __xdrs::Reader<'_r>>(r: &mut __R) -> __xdrs::ReadResult<Self> {
+            fn read_xdr<__R: __xdrs::Reader<'_r>>(r: &mut __R #permit) -> __xdrs::ReadResult<Self> {
                 Ok(#ty_ident #read_fields)
             }
 
@@ -497,7 +514,11 @@ fn read_struct(input: &syn::DeriveInput, item: &syn::DataStruct) -> Result<Token
 /// Returns nothing for unit structs, which have nothing to place, and for
 /// `#[repr(packed)]` structs, whose fields may be unaligned; both fall back
 /// to the trait's default.
-fn read_struct_in_place(input: &syn::DeriveInput, item: &syn::DataStruct) -> Result<TokenStream> {
+fn read_struct_in_place(
+    input: &syn::DeriveInput,
+    item: &syn::DataStruct,
+    permit: &TokenStream,
+) -> Result<TokenStream> {
     if item.fields.is_empty() || is_repr_packed(input) {
         return Ok(quote! {});
     }
@@ -546,7 +567,8 @@ fn read_struct_in_place(input: &syn::DeriveInput, item: &syn::DataStruct) -> Res
         #[cfg_attr(not(target_arch = "riscv32"), inline)]
         fn read_xdr_in_place<'__xdrs_s, __R: __xdrs::Reader<'_r>>(
             r: &mut __R,
-            mut __xdrs_slot: __xdrs::Slot<'__xdrs_s, Self>,
+            mut __xdrs_slot: __xdrs::Slot<'__xdrs_s, Self>
+            #permit
         ) -> __xdrs::ReadResult<__xdrs::Init<'__xdrs_s, Self>> {
             let __xdrs_base: *mut Self = __xdrs_slot.as_mut_ptr();
             // SAFETY: `__xdrs_base` points to the caller's slot, which is
@@ -602,7 +624,11 @@ fn read_field(_index: usize, field: &syn::Field) -> Result<TokenStream> {
     Ok(quote! { #field_spec #field_value })
 }
 
-fn read_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<TokenStream> {
+fn read_enum(
+    input: &syn::DeriveInput,
+    item: &syn::DataEnum,
+    permit: &TokenStream,
+) -> Result<TokenStream> {
     check_enum_repr(input)?;
     check_variants(input, item)?;
     let default_variant = find_default_variant(item);
@@ -633,7 +659,7 @@ fn read_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<TokenStre
 
     Ok(quote! {
         impl #impl_generics __xdrs::ReadXDR<'_r> for #ty_ident #ty_generics #where_clause {
-            fn read_xdr<__R: __xdrs::Reader<'_r>>(r: &mut __R) -> __xdrs::ReadResult<Self> {
+            fn read_xdr<__R: __xdrs::Reader<'_r>>(r: &mut __R #permit) -> __xdrs::ReadResult<Self> {
                 #read_discrim
 
                 match d {

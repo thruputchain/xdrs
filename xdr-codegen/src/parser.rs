@@ -328,6 +328,19 @@ impl<'s, 'd> Parser<'s, 'd> {
             }
         };
         seq!(self; semi: ";");
+        // The comment after `};` is dropped, so the marker there would leave
+        // the type's ordinary decoder in place without a word.
+        if semi.trailing.contains(crate::rust::UNTRUSTED_MARKER) {
+            self.diags.push(Diagnostic::error(
+                semi.span,
+                format!(
+                    "a comment after `}};` is dropped, so `{}` has no effect here; \
+                     put it in the comment before `{}`",
+                    crate::rust::UNTRUSTED_MARKER,
+                    self.text(&kw),
+                ),
+            ));
+        }
         Ok(Item {
             comment: kw.leading,
             kind,

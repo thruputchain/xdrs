@@ -54,7 +54,7 @@ const MARKERS: &[(&str, SetMarker)] = &[
     ("#[rust(no_eq)]", |m| m.no_eq = true),
     ("#[rust(private_inner)]", |m| m.private_inner = true),
     ("#[doc(hidden)]", |m| m.doc_hidden = true),
-    ("#[rust(untrusted)]", |m| m.untrusted = true),
+    (super::UNTRUSTED_MARKER, |m| m.untrusted = true),
 ];
 
 /// A comment, as the generated code shows it.
