@@ -47,17 +47,24 @@ let response = conn.send_call(ProgVers::new(100000, 1), 0, conn.call_buf()).awai
 ```rust
 let config = ConnectionConfig::new(None, services)
     .with_output_admission_threshold_bytes(Some(16 * 1024 * 1024))
+    .with_max_output_bytes(Some(32 * 1024 * 1024))
     .with_max_suspended_handlers(Some(320));
 ```
 
 - **Output admission threshold** (bytes of queued output): an outgoing call
   that would exceed it fails locally with `SystemError`; once the backlog is
-  at or above it, incoming calls get `SYSTEM_ERR`. Replies always go through.
-  Not a hard memory bound.
+  at or above it, incoming calls get `SYSTEM_ERR`. Replies bypass this threshold.
+- **Max output bytes** caps the combined buffer capacity of queued and
+  actively written TCP records on one connection. A call that would exceed
+  it fails locally with `SystemError`. A reply (including an error) that
+  would exceed it closes the connection. Size this for the largest reply
+  allocation plus concurrent traffic. Allow headroom above the admission
+  threshold for handlers already running. Encoding and handler allocations
+  are outside this limit.
 - **Max suspended handlers**: excess suspended handlers are dropped with
   `SYSTEM_ERR`; ready handlers still complete.
 
-Both default to `None` (unlimited).
+All three default to `None` (unlimited). Trusted connections can keep their existing configuration.
 
 ## Testing without TCP
 

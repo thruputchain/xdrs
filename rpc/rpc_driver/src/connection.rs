@@ -120,9 +120,9 @@ struct WriteState {
     /// front record are already on the wire.
     batch: VecDeque<Vec<u8>>,
     batch_off: usize,
-    /// Allocation capacity retained by queued and active records. Retired
+    /// Capacity left after queued and active records. Credit is returned
     /// under the existing lock at batch boundaries, not after each syscall.
-    buffered_bytes: usize,
+    remaining: usize,
     /// Exactly one drain pass owns the socket at a time — either the task
     /// that enqueued a record, running inline, or a flusher task parked on
     /// writable().
@@ -143,7 +143,7 @@ impl WriteState {
         self.batch.clear();
         self.spent.clear();
         self.queued_bytes = 0;
-        self.buffered_bytes = 0;
+        self.remaining = 0;
     }
 }
 
@@ -158,12 +158,13 @@ impl WriteState {
 ///
 /// One producer drains inline; other producers append in order. Only a full
 /// socket creates a writable-readiness task, which exits after draining.
-/// An optional output threshold rejects new calls under backlog. Replies always
-/// enter the queue, so admission never discards a response or closes the socket.
+/// An optional output threshold rejects new calls under backlog. Replies bypass
+/// that threshold but must still fit any configured hard limit.
 pub(crate) struct Writer {
     sock: tokio::net::tcp::OwnedWriteHalf,
     state: StdMutex<WriteState>,
-    output_admission_threshold_bytes: usize,
+    /// Remaining capacity reserved for replies when admission is enabled.
+    reply_reserve: Option<usize>,
     #[cfg(test)]
     write_calls: AtomicUsize,
     #[cfg(test)]
@@ -183,15 +184,17 @@ impl std::fmt::Debug for Writer {
 }
 
 impl Writer {
-    fn new(
-        sock: tokio::net::tcp::OwnedWriteHalf,
-        output_admission_threshold_bytes: Option<usize>,
-    ) -> Self {
+    fn new(sock: tokio::net::tcp::OwnedWriteHalf, config: &crate::ConnectionConfig) -> Self {
+        let remaining = config.max_output_bytes.unwrap_or(usize::MAX);
         Self {
             sock,
-            state: StdMutex::new(WriteState::default()),
-            output_admission_threshold_bytes: output_admission_threshold_bytes
-                .unwrap_or(usize::MAX),
+            state: StdMutex::new(WriteState {
+                remaining,
+                ..WriteState::default()
+            }),
+            reply_reserve: config
+                .output_admission_threshold_bytes
+                .and_then(|threshold| remaining.checked_sub(threshold)),
             #[cfg(test)]
             write_calls: AtomicUsize::new(0),
             #[cfg(test)]
@@ -218,28 +221,33 @@ impl Writer {
     /// Check before invoking an inbound handler. Replies bypass admission, so
     /// already accepted work and rejection responses can exceed the threshold.
     pub(crate) fn accepts_inbound_call(&self) -> bool {
-        self.output_admission_threshold_bytes == usize::MAX
-            || self.state.lock().unwrap().buffered_bytes < self.output_admission_threshold_bytes
+        self.reply_reserve
+            .is_none_or(|reserve| self.state.lock().unwrap().remaining > reserve)
     }
 
     /// Append in wire order and claim the drainer under the same lock.
     fn enqueue(&self, msg: Vec<u8>, call: bool) -> io::Result<bool> {
         let mut state = self.state.lock().unwrap();
-        if state.closed {
+        // Every record includes a frame header. Closing sets remaining to
+        // zero, so the same subtraction detects both closure and overflow.
+        debug_assert!(!msg.is_empty());
+        let Some(remaining) = state.remaining.checked_sub(msg.capacity()) else {
+            if state.closed {
+                return Err(closed_error());
+            }
+            if call {
+                return Err(backlog_error());
+            }
+            // Dropping a reply silently would leave its caller waiting.
+            state.close();
+            drop(state);
+            self.shutdown_socket();
             return Err(closed_error());
+        };
+        if call && remaining < self.reply_reserve.unwrap_or(0) {
+            return Err(backlog_error());
         }
-        if call
-            && msg.capacity()
-                > self
-                    .output_admission_threshold_bytes
-                    .saturating_sub(state.buffered_bytes)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "output backlog refuses new calls",
-            ));
-        }
-        state.buffered_bytes += msg.capacity();
+        state.remaining = remaining;
         state.queued_bytes += msg.len();
         state.queue.push_back(msg);
         if !state.draining
@@ -372,7 +380,7 @@ impl Writer {
                     if state.closed {
                         return Drain::Closed;
                     }
-                    state.buffered_bytes -= retired_bytes;
+                    state.remaining += retired_bytes;
                     state.batch = batch;
                     state.batch_off = off;
                     state.spent = spent;
@@ -387,7 +395,7 @@ impl Writer {
             if state.closed {
                 return Drain::Closed;
             }
-            state.buffered_bytes -= retired_bytes;
+            state.remaining += retired_bytes;
             if state.queue.is_empty() {
                 state.batch = batch;
                 state.spent = spent;
@@ -450,6 +458,13 @@ impl Writer {
         let state = self.state.lock().unwrap();
         state.queue.len() + state.batch.len()
     }
+}
+
+fn backlog_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::WouldBlock,
+        "output backlog refuses new calls",
+    )
 }
 
 fn closed_error() -> io::Error {
@@ -871,10 +886,7 @@ impl ConnectionHandle {
         config: &crate::ConnectionConfig,
         span: tracing::Span,
     ) -> Self {
-        let writer = Arc::new(Writer::new(
-            write_half.into_inner(),
-            config.output_admission_threshold_bytes,
-        ));
+        let writer = Arc::new(Writer::new(write_half.into_inner(), config));
         Self {
             connection_state: StdMutex::new(ConnectionState::new()),
             writer,
@@ -1722,6 +1734,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn hard_limit_counts_capacity_and_disconnects_on_reply_overflow() {
+        let mut reply = Vec::with_capacity(1024);
+        reply.extend_from_slice(&record_with_xid(1, &[]));
+        let config = crate::ConnectionConfig::default()
+            .with_output_admission_threshold_bytes(Some(128))
+            .with_max_output_bytes(Some(reply.capacity()));
+        let (handle, mut peer, _peer_write) = live_pair_with_config(&config).await;
+        handle.writer.send_reply(reply).unwrap();
+        assert!(!handle.writer.accepts_inbound_call());
+        assert_eq!(handle.writer.queued_for_test(), 1);
+        let error = handle
+            .writer
+            .send_reply(record_with_xid(2, &[]))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(handle.writer.queued_for_test(), 0);
+        let error = handle
+            .writer
+            .send_call(record_with_xid(3, &[]))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        let eof = tokio::time::timeout(std::time::Duration::from_secs(2), peer.read_record())
+            .await
+            .expect("peer must see shutdown")
+            .unwrap_err();
+        assert_eq!(eof.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[tokio::test]
+    async fn hard_limit_refuses_calls_locally_and_restores_capacity_after_drain() {
+        let first = record_with_xid(1, &[]);
+        let second = first.clone();
+        let config =
+            crate::ConnectionConfig::default().with_max_output_bytes(Some(first.capacity()));
+        let (handle, mut peer, _peer_write) = live_pair_with_config(&config).await;
+        handle.writer.send_call(first).unwrap();
+        let error = handle.writer.send_call(second.clone()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        handle.writer.unstall_for_test();
+        assert_eq!(peer_xid(&mut peer).await, Some(1));
+        handle.writer.send_call(second).unwrap();
+        assert_eq!(peer_xid(&mut peer).await, Some(1));
+    }
+
+    #[tokio::test]
     async fn output_admission_rejects_only_new_calls() {
         use std::future::Future;
         use std::task::Poll;
@@ -1788,7 +1845,7 @@ mod tests {
             assert!(state.queue.is_empty());
             assert_eq!(state.batch.len(), 1);
             assert!(state.batch_off > 0, "must exercise a partial record write");
-            assert_eq!(state.buffered_bytes, record_capacity);
+            assert_eq!(state.remaining, usize::MAX - record_capacity);
         }
         assert_eq!(
             handle
