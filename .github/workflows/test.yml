@@ -20,7 +20,7 @@ jobs:
     # (No registry credentials here: every dependency comes from crates.io.)
     permissions:
       contents: read
-    uses: thruputchain/actions/.github/workflows/rust-dependency-policy.yml@334358a82e2460e601b6e2734b7f42dc55dbe482
+    uses: thruputchain/actions/.github/workflows/rust-dependency-policy.yml@03853c0d1d77375688e5a243392545c8e3f2a6a4
     with:
       manifest-paths: >-
         rv32-size-test/Cargo.toml
@@ -30,7 +30,7 @@ jobs:
   workflow-lint:
     permissions:
       contents: read
-    uses: thruputchain/actions/.github/workflows/workflow-lint.yml@334358a82e2460e601b6e2734b7f42dc55dbe482
+    uses: thruputchain/actions/.github/workflows/workflow-lint.yml@03853c0d1d77375688e5a243392545c8e3f2a6a4
 
   stable:
     needs: dependency-policy # don't build anything until deps are known to be clean
