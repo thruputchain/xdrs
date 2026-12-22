@@ -39,6 +39,11 @@ cargo test --locked -p thruput-xdr-common --features schemars
 rustup target add thumbv7em-none-eabi
 cargo check --locked -p thruput-xdr-common --no-default-features --features serde --target thumbv7em-none-eabi
 
+# const-evaluate tests/const_encode.rs's 32-bit-only constants (a check is
+# enough: an invalid value is a compile error)
+rustup target add i686-unknown-linux-gnu
+cargo check --locked --features alloc,derive --test const_encode --target i686-unknown-linux-gnu
+
 cargo +"${XDRS_NIGHTLY_TOOLCHAIN}" build --locked -p thruput-xdr-common --no-default-features -Zbuild-std=core,alloc
 cargo +"${XDRS_NIGHTLY_TOOLCHAIN}" build --locked -p thruput-xdr-common --features alloc -Zbuild-std=core,alloc
 

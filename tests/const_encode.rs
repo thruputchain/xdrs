@@ -200,3 +200,14 @@ fn zero_sized_elements_const_encode() {
     let mut buf = [MaybeUninit::uninit(); 8];
     assert_eq!(EMPTIES, cxs_runtime(EMPTIES_VALUE, &mut buf));
 }
+
+// On 32-bit targets a zero-sized slice can be longer than `isize::MAX`,
+// which a `Vec`'s capacity word cannot hold.
+#[cfg(target_pointer_width = "32")]
+const HUGE_ZST: &VecM<()> = &unsafe { VecM::from_static(&[(); 1 << 31]) };
+
+#[cfg(target_pointer_width = "32")]
+#[test]
+fn huge_zero_sized_slice() {
+    assert_eq!(HUGE_ZST.as_slice().len(), 1 << 31);
+}

@@ -48,7 +48,7 @@ jobs:
         with:
           toolchain: 1.96.0
           components: rustfmt,clippy
-          targets: thumbv7em-none-eabi,riscv32imac-unknown-none-elf
+          targets: thumbv7em-none-eabi,riscv32imac-unknown-none-elf,i686-unknown-linux-gnu
       - name: Check format
         run: cargo fmt --check
       - name: Build workspace (no features)
@@ -81,6 +81,10 @@ jobs:
         run: cargo check --locked -p thruput-xdr-common --no-default-features --features serde --target thumbv7em-none-eabi
       - name: Check RV32 without std
         run: cargo check --locked -p thruput-xdrs --no-default-features --features derive --target riscv32imac-unknown-none-elf
+      - name: Check const encoding on a 32-bit target
+        # const-evaluates tests/const_encode.rs's 32-bit-only constants; a
+        # check is enough, since an invalid value is a compile error
+        run: cargo check --locked --features alloc,derive --test const_encode --target i686-unknown-linux-gnu
       # Every crate and every target, so tests, benches and examples are
       # held to the lints the libraries are.
       - name: Check clippy

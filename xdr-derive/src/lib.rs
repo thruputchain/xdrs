@@ -380,10 +380,12 @@ pub fn derive_xdr(input: TokenStream) -> TokenStream {
 ///   `Result<T, E>`, `&[T]`, `[T; N]`, `Box<T>`, `VecM<T, MAX>`, `BytesM<MAX>`,
 ///   `StringM<MAX>`, and tuples, as long as leaf types are concrete and
 ///   const-encodable
-/// - With the `alloc` feature, non-empty `VecM`/`BytesM`/`StringM` values
-///   cannot be constructed in const contexts (const heap allocation is not
-///   possible), so const encoding of non-empty values of these types is only
-///   available in no-`alloc` builds, where they wrap `&'static [T]`
+/// - Build non-empty `VecM`/`BytesM`/`StringM` values in const contexts
+///   with their `unsafe` `from_static` constructors, and encode them with
+///   `xdrs::cxs::const_encode!` or `xdrs::txs::const_encode!`, which forget
+///   the value after encoding it. This works with and without `alloc`. A
+///   `from_static` value must never be dropped or mutated, in any build:
+///   see the constructors' safety sections
 /// - Likewise `Box<T>` values can only be constructed in const contexts in
 ///   no-`alloc` builds, where `Box::new` is const and the value is inline;
 ///   with `alloc` the generated methods still compile and run at runtime

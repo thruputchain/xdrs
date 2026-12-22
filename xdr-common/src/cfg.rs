@@ -159,13 +159,24 @@ pub type Vec<T> = &'static [T];
 /// encoded with `ConstWriteXDR`.
 ///
 /// `Vec::from_raw_parts` is not usable in `const fn` on stable Rust, so the
-/// `Vec` is assembled from its three words. The pointer word is found from an
-/// empty `Vec::new()`, whose pointer is dangling at `align_of::<T>()`
-/// (non-zero) while its capacity and length are zero. Capacity and length
-/// are both set to `s.len()`, so their relative order does not matter. If
-/// std's `Vec` ever stops being three words of which one is the pointer, the
-/// assertions here fail, and in `const` evaluation so does any read through
-/// a misplaced pointer: either way a compile error, never a wrong encoding.
+/// `Vec` is assembled from its three words: a pointer, a capacity and a
+/// length.
+///
+/// - The pointer word is found from an empty `Vec::new()`, whose pointer is
+///   dangling at `align_of::<T>()` (non-zero) while its other two words are
+///   zero.
+/// - The length word is found from a `Vec` built with length 1 and capacity
+///   0 in the other two words, by reading back `len()`.
+/// - The result holds `s`'s pointer and `s.len()` as its length. Its
+///   capacity is `s.len()` too, except for zero-sized `T`, where it is 0, as
+///   in `Vec::new()`: a capacity word must not exceed `isize::MAX`, which a
+///   zero-sized slice's length can on 32-bit targets.
+///
+/// Every value built along the way is a valid `Vec` (non-null pointer,
+/// capacity at most `isize::MAX`). If std's `Vec` ever stops being three
+/// words laid out this way, the assertions here fail, and in `const`
+/// evaluation so does any read through a misplaced pointer: either way a
+/// compile error, never a wrong encoding.
 ///
 /// # Safety
 ///
@@ -179,7 +190,8 @@ pub type Vec<T> = &'static [T];
 #[cfg(feature = "alloc")]
 #[doc(hidden)]
 pub const unsafe fn vec_from_static<T>(s: &'static [T]) -> Vec<T> {
-    use core::mem::{size_of, transmute};
+    use core::mem::{forget, size_of, transmute};
+    use core::ptr::without_provenance;
     assert!(
         size_of::<Vec<T>>() == 3 * size_of::<*const T>(),
         "vec_from_static: Vec<T> is not three words"
@@ -199,23 +211,38 @@ pub const unsafe fn vec_from_static<T>(s: &'static [T]) -> Vec<T> {
         probe[(ptr_at + 1) % 3].is_null() && probe[(ptr_at + 2) % 3].is_null(),
         "vec_from_static: unexpected Vec layout"
     );
-    let len = core::ptr::without_provenance::<T>(s.len());
-    let mut raw = [len, len, len];
+    // Of the two other words, find the length: put 1 in the first and 0 in
+    // the second, and see which one `len()` reads.
+    let (a, b) = ((ptr_at + 1) % 3, (ptr_at + 2) % 3);
+    let mut raw = [without_provenance::<T>(0); 3];
+    raw[ptr_at] = probe[ptr_at];
+    raw[a] = without_provenance(1);
+    // SAFETY: a dangling non-null pointer and the words 1 and 0 make a valid
+    // `Vec` value whichever of `a` and `b` is the capacity. Only `len()` is
+    // read, which reads the length word; the value is forgotten, not dropped.
+    let v: Vec<T> = unsafe { transmute(raw) };
+    let (len_at, cap_at) = if v.len() == 1 { (a, b) } else { (b, a) };
+    forget(v);
+
+    let capacity = if size_of::<T>() == 0 { 0 } else { s.len() };
     raw[ptr_at] = s.as_ptr();
-    // SAFETY: `raw` holds `s`'s pointer in the pointer word and `s.len()` as
-    // both capacity and length, which `s` backs with initialized elements.
-    // The caller guarantees the `Vec` is never dropped or mutated, so the
-    // allocator never sees the non-heap buffer.
+    raw[len_at] = without_provenance(s.len());
+    raw[cap_at] = without_provenance(capacity);
+    // SAFETY: `raw` holds `s`'s non-null pointer, `s.len()` as the length,
+    // which `s` backs with initialized elements, and a capacity of at most
+    // `isize::MAX` (a non-empty slice of sized elements spans at most
+    // `isize::MAX` bytes). The caller guarantees the `Vec` is never dropped
+    // or mutated, so the allocator never sees the non-heap buffer.
     let v: Vec<T> = unsafe { transmute(raw) };
     // A `Vec` of zero-sized elements reports `usize::MAX` capacity whatever
     // its capacity word holds.
-    let capacity = if size_of::<T>() == 0 {
+    let expected_capacity = if size_of::<T>() == 0 {
         usize::MAX
     } else {
         s.len()
     };
     assert!(
-        v.len() == s.len() && v.capacity() == capacity,
+        v.len() == s.len() && v.capacity() == expected_capacity,
         "vec_from_static: unexpected Vec layout"
     );
     v
@@ -226,8 +253,9 @@ pub const unsafe fn vec_from_static<T>(s: &'static [T]) -> Vec<T> {
 ///
 /// # Safety
 ///
-/// Always safe without `alloc`; `unsafe` to match the `alloc` version, whose
-/// safety rules callers must follow so the same code builds both ways.
+/// Nothing can go wrong in this build, but callers must follow the `alloc`
+/// version's rules all the same: any crate in the build can turn on
+/// `xdr-common/alloc` (`xdrs/serde` does), which swaps in that version.
 #[cfg(not(feature = "alloc"))]
 #[doc(hidden)]
 pub const unsafe fn vec_from_static<T>(s: &'static [T]) -> Vec<T> {

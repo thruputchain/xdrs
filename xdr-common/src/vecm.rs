@@ -210,12 +210,16 @@ impl<T: StaticIfNoAlloc, const MAX: u32> VecM<T, MAX> {
     ///
     /// # Safety
     ///
-    /// With feature `alloc` the result does not own its buffer: it must never
-    /// be dropped, grown, shrunk or written to, or have its buffer taken (for
-    /// example with `into_inner`), and may only be read. Build it inside
-    /// `const_encode!`, which forgets the value after encoding it, or behind a
-    /// shared reference in a `const` or `static` item. Without `alloc` it is
-    /// always safe. See [`vec_from_static`](crate::vec_from_static).
+    /// The result must never be dropped, grown, shrunk or written to, or have
+    /// its buffer taken (for example with `into_inner`), and may only be read.
+    /// Build it inside `const_encode!`, which forgets the value after encoding
+    /// it, or behind a shared reference in a `const` or `static` item.
+    ///
+    /// Follow these rules in every build, not only ones that ask for `alloc`:
+    /// any crate in the build can turn on `xdr-common/alloc` (`xdrs/serde`
+    /// does), and with it the result does not own its buffer, which is
+    /// static memory, so dropping it would try to free that memory. See
+    /// [`vec_from_static`](crate::vec_from_static).
     #[must_use]
     pub const unsafe fn from_static(s: &'static [T]) -> Self {
         assert!(s.len() <= MAX as usize, "length exceeds MAX");
