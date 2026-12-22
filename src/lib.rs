@@ -10,7 +10,9 @@
 //!
 //! - Type [`Untrusted`] and trait [`Validate`], for values that must be
 //!   checked before they are used: a type derived with `#[xdr(untrusted)]`
-//!   decodes only as `Untrusted<T>`, which yields the `T` through `Validate`.
+//!   decodes only as `Untrusted<T>`, which yields the `T` through its one
+//!   `Validate` impl, and shows only what its [`Claims`] impl allows before
+//!   the check.
 //!
 //! - Types [`ChunkedBytes`] and [`ChunkedVec`], which encode data held in
 //!   separate chunks like one `BytesM` or `VecM`, without first copying the
@@ -120,7 +122,7 @@ pub use chunked::*;
 pub use discrim::*;
 pub use encodes_as::*;
 pub use read_xdr::*;
-pub use untrusted::{Decoded, FromWire, Untrusted, Validate};
+pub use untrusted::{Claims, Decoded, FromWire, Untrusted, Validate};
 pub use write_xdr::*;
 
 pub use serialize::reader::ReadError;

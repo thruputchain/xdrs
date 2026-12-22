@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "repr")]
 #[allow(unused_imports)]
 use xdrs::xdr_repr::*;
-use xdrs::{BytesM, ReadXDR, Untrusted, Validate, WriteXDR, txs};
+use xdrs::{BytesM, Claims, ReadXDR, Untrusted, Validate, WriteXDR, txs};
 
 #[derive(Clone, Debug, PartialEq, ReadXDR, WriteXDR)]
 #[cfg_attr(feature = "repr", derive(xdrs::XDR))]
@@ -27,7 +27,8 @@ enum Reply {
 
 struct Keys(Vec<(u32, [u8; 4])>);
 
-impl Validate<Keys> for Envelope {
+impl Validate for Envelope {
+    type Context<'a> = Keys;
     type Error = &'static str;
     fn validate(&self, keys: &Keys) -> Result<(), &'static str> {
         match keys.0.iter().find(|(id, _)| *id == self.signer) {
@@ -38,7 +39,16 @@ impl Validate<Keys> for Envelope {
     }
 }
 
-impl Validate<()> for Reply {
+/// What an envelope shows before its check: the signer it names.
+impl Claims for Envelope {
+    type Claimed<'a> = u32;
+    fn claims(&self) -> u32 {
+        self.signer
+    }
+}
+
+impl Validate for Reply {
+    type Context<'a> = ();
     type Error = &'static str;
     fn validate(&self, _: &()) -> Result<(), &'static str> {
         match self {
@@ -99,6 +109,74 @@ fn union_decodes_only_through_validate() {
 
     let u: Untrusted<Reply> = txs::decode(&txs::encode(&Reply::FALSE).unwrap()).unwrap();
     assert_eq!(u.validate(&()), Ok(Reply::FALSE));
+}
+
+/// A receiver's state, which a check consults through a trait object that
+/// borrows it.
+trait Signers {
+    fn key(&self, signer: u32) -> Option<[u8; 4]>;
+}
+
+/// The keys a receiver holds, borrowed.
+struct Keyring<'k>(&'k [(u32, [u8; 4])]);
+
+impl Signers for Keyring<'_> {
+    fn key(&self, signer: u32) -> Option<[u8; 4]> {
+        self.0
+            .iter()
+            .find(|(id, _)| *id == signer)
+            .map(|(_, key)| *key)
+    }
+}
+
+/// Checked against a borrowed receiver, and claiming a borrowed field.
+#[derive(Clone, Debug, PartialEq, ReadXDR, WriteXDR)]
+#[xdr(untrusted)]
+struct Note {
+    signer: u32,
+    signature: [u8; 4],
+    body: BytesM<64>,
+}
+
+impl Validate for Note {
+    type Context<'a> = dyn Signers + 'a;
+    type Error = &'static str;
+    fn validate(&self, signers: &(dyn Signers + '_)) -> Result<(), &'static str> {
+        (signers.key(self.signer) == Some(self.signature))
+            .then_some(())
+            .ok_or("bad signature")
+    }
+}
+
+impl Claims for Note {
+    type Claimed<'a> = &'a [u8];
+    fn claims(&self) -> &[u8] {
+        self.body.as_ref()
+    }
+}
+
+#[test]
+fn a_check_and_a_claim_can_borrow() {
+    let note = Note {
+        signer: 7,
+        signature: *b"key7",
+        body: vec![1, 2, 3].try_into().unwrap(),
+    };
+    let u: Untrusted<Note> = txs::decode(&txs::encode(&note).unwrap()).unwrap();
+    let claimed: &[u8] = u.claims();
+    assert_eq!(claimed, [1, 2, 3]);
+
+    let signers = vec![(7, *b"key7")];
+    assert_eq!(u.validate(&Keyring(&signers)), Ok(note));
+}
+
+/// The claims are readable unchecked, a forged signature's included.
+#[test]
+fn claims_are_readable_before_the_check() {
+    let bytes = txs::encode(&envelope(7, *b"nope")).unwrap();
+    let u: Untrusted<Envelope> = txs::decode(&bytes).unwrap();
+    assert_eq!(u.claims(), 7);
+    assert!(u.validate(&Keys(vec![(7, *b"key7")])).is_err());
 }
 
 #[test]

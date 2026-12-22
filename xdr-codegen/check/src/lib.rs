@@ -282,7 +282,8 @@ pub struct SignedServer {
     pub keys: Vec<(u32, [u8; 4])>,
 }
 
-impl xdrs::Validate<SignedServer> for SignedRequest {
+impl xdrs::Validate for SignedRequest {
+    type Context<'a> = SignedServer;
     type Error = &'static str;
     fn validate(&self, server: &SignedServer) -> Result<(), &'static str> {
         match server.keys.iter().find(|(id, _)| *id == self.signer) {
@@ -294,7 +295,8 @@ impl xdrs::Validate<SignedServer> for SignedRequest {
 }
 
 /// A client checks a ruling against the transaction it asked about.
-impl xdrs::Validate<Tx> for Ruling {
+impl xdrs::Validate for Ruling {
+    type Context<'a> = Tx;
     type Error = &'static str;
     fn validate(&self, tx: &Tx) -> Result<(), &'static str> {
         match self {
@@ -332,7 +334,8 @@ pub struct ForeignSigned {
     pub signature: [u8; 4],
 }
 
-impl xdrs::Validate<SignedServer> for ForeignSigned {
+impl xdrs::Validate for ForeignSigned {
+    type Context<'a> = SignedServer;
     type Error = &'static str;
     fn validate(&self, server: &SignedServer) -> Result<(), &'static str> {
         server
