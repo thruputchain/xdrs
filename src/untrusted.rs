@@ -39,14 +39,90 @@ use core::marker::PhantomData;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Untrusted<T>(T);
 
-/// The check a `T` must pass in context `Ctx` (a validator set, a sender's
-/// key, the request a reply answers) before it can be used.
-pub trait Validate<Ctx: ?Sized> {
+/// The check a `T` must pass before it can be used: everything that makes
+/// a received value acceptable, in one place.
+///
+/// The context is an associated type, not a parameter, so a type has one
+/// check: a second impl does not compile. What the check needs from the
+/// receiver (its validator set, the request a reply answers) is the
+/// [`Context`](Validate::Context), often a trait object the receiver
+/// implements. By the orphan rule the impl lives with the type.
+///
+/// ```compile_fail,E0119
+/// struct Envelope { signer: u32 }
+/// impl xdrs::Validate for Envelope {
+///     type Context<'a> = [u32];
+///     type Error = ();
+///     fn validate(&self, _: &[u32]) -> Result<(), ()> { Ok(()) }
+/// }
+/// impl xdrs::Validate for Envelope {
+///     type Context<'a> = ();
+///     type Error = ();
+///     fn validate(&self, _: &()) -> Result<(), ()> { Ok(()) }
+/// }
+/// ```
+pub trait Validate {
+    /// What the check consults.
+    type Context<'a>: ?Sized;
+
     /// Why a value failed the check.
     type Error;
 
     /// Checks `self` in `ctx`.
-    fn validate(&self, ctx: &Ctx) -> Result<(), Self::Error>;
+    fn validate(&self, ctx: &Self::Context<'_>) -> Result<(), Self::Error>;
+}
+
+/// What a received `T` shows before its check, for a receiver to decide
+/// whether to check it at all: the sender it names, say, or its timestamp.
+/// The claims are the type's choice, made once, as its check is; they are
+/// not checked, and do not give the `T` back.
+pub trait Claims {
+    /// The claimed fields.
+    type Claims<'a>
+    where
+        Self: 'a;
+
+    /// The claims of `self`.
+    fn claims(&self) -> Self::Claims<'_>;
+}
+
+/// A value that failed its check, given back unchecked with the reason, so
+/// that it can be checked again later: once the receiver knows more, say.
+pub struct Refused<T: Validate> {
+    /// The value, still unchecked.
+    pub value: Untrusted<T>,
+    /// Why it failed.
+    pub error: T::Error,
+}
+
+impl<T: Validate> core::fmt::Debug for Refused<T>
+where
+    T: core::fmt::Debug,
+    T::Error: core::fmt::Debug,
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Refused")
+            .field("value", &self.value)
+            .field("error", &self.error)
+            .finish()
+    }
+}
+
+impl<T: Validate> PartialEq for Refused<T>
+where
+    T: PartialEq,
+    T::Error: PartialEq,
+{
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value && self.error == other.error
+    }
+}
+
+impl<T: Validate> Eq for Refused<T>
+where
+    T: Eq,
+    T::Error: Eq,
+{
 }
 
 impl<T> Untrusted<T> {
@@ -55,21 +131,24 @@ impl<T> Untrusted<T> {
         Self(value)
     }
 
-    /// The value, if it passes `T`'s check in `ctx`.
-    pub fn validate<Ctx: ?Sized>(self, ctx: &Ctx) -> Result<T, T::Error>
+    /// The value, if it passes `T`'s check in `ctx`; otherwise the value,
+    /// still unchecked, and why it failed.
+    pub fn validate(self, ctx: &T::Context<'_>) -> Result<T, Refused<T>>
     where
-        T: Validate<Ctx>,
+        T: Validate,
     {
-        self.0.validate(ctx)?;
-        Ok(self.0)
+        match self.0.validate(ctx) {
+            Ok(()) => Ok(self.0),
+            Err(error) => Err(Refused { value: self, error }),
+        }
     }
 
     /// A borrow of the value, if it passes `T`'s check in `ctx`. The value
     /// stays where it is, as a field of the type that holds it, say, so a
     /// caller can check a field without moving it out.
-    pub fn validate_ref<Ctx: ?Sized>(&self, ctx: &Ctx) -> Result<&T, T::Error>
+    pub fn validate_ref(&self, ctx: &T::Context<'_>) -> Result<&T, T::Error>
     where
-        T: Validate<Ctx>,
+        T: Validate,
     {
         self.0.validate(ctx)?;
         Ok(&self.0)
@@ -80,14 +159,22 @@ impl<T> Untrusted<T> {
     /// stack.
     #[cfg(feature = "alloc")]
     #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
-    pub fn validate_boxed<Ctx: ?Sized>(self: Box<Self>, ctx: &Ctx) -> Result<Box<T>, T::Error>
+    pub fn validate_boxed(self: Box<Self>, ctx: &T::Context<'_>) -> Result<Box<T>, T::Error>
     where
-        T: Validate<Ctx>,
+        T: Validate,
     {
         self.0.validate(ctx)?;
         // SAFETY: `Untrusted<T>` is `repr(transparent)` over `T`, so the box
         // holds a valid `T` with `T`'s layout, allocated as a `T` would be.
         Ok(unsafe { Box::from_raw(Box::into_raw(self).cast::<T>()) })
+    }
+
+    /// What the value claims, unchecked (see [`Claims`]).
+    pub fn claims(&self) -> T::Claims<'_>
+    where
+        T: Claims,
+    {
+        self.0.claims()
     }
 
     /// The value, unchecked. Callers should ban this with
@@ -309,7 +396,8 @@ impl<'r, T: ReadUntrustedXDR<'r>> ReadXDR<'r> for Untrusted<T> {
 /// #[xdr(untrusted)]
 /// struct Envelope { signer: u32 }
 ///
-/// impl Validate<[u32]> for Envelope {
+/// impl Validate for Envelope {
+///     type Context<'a> = [u32];
 ///     type Error = ();
 ///     fn validate(&self, known: &[u32]) -> Result<(), ()> {
 ///         known.contains(&self.signer).then_some(()).ok_or(())

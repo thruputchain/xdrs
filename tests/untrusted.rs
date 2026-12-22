@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "repr")]
 #[allow(unused_imports)]
 use xdrs::xdr_repr::*;
-use xdrs::{BytesM, ReadXDR, Untrusted, Validate, WriteXDR, txs};
+use xdrs::{BytesM, Claims, ReadXDR, Refused, Untrusted, Validate, WriteXDR, txs};
 
 #[derive(Clone, Debug, PartialEq, ReadXDR, WriteXDR)]
 #[cfg_attr(feature = "repr", derive(xdrs::XDR))]
@@ -27,7 +27,8 @@ enum Reply {
 
 struct Keys(Vec<(u32, [u8; 4])>);
 
-impl Validate<Keys> for Envelope {
+impl Validate for Envelope {
+    type Context<'a> = Keys;
     type Error = &'static str;
     fn validate(&self, keys: &Keys) -> Result<(), &'static str> {
         match keys.0.iter().find(|(id, _)| *id == self.signer) {
@@ -38,13 +39,22 @@ impl Validate<Keys> for Envelope {
     }
 }
 
-impl Validate<()> for Reply {
+impl Validate for Reply {
+    type Context<'a> = ();
     type Error = &'static str;
     fn validate(&self, _: &()) -> Result<(), &'static str> {
         match self {
             Reply::TRUE { body } if body.is_empty() => Err("empty body"),
             _ => Ok(()),
         }
+    }
+}
+
+/// What an envelope shows before its check: the signer it names.
+impl Claims for Envelope {
+    type Claims<'a> = u32;
+    fn claims(&self) -> u32 {
+        self.signer
     }
 }
 
@@ -74,7 +84,7 @@ fn struct_decodes_only_through_validate() {
 
     let bad = txs::encode(&envelope(7, *b"nope")).unwrap();
     let u: Untrusted<Envelope> = txs::decode(&bad).unwrap();
-    assert_eq!(u.validate(&keys), Err("bad signature"));
+    assert_eq!(u.validate(&keys).map_err(|r| r.error), Err("bad signature"));
 }
 
 #[test]
@@ -95,10 +105,35 @@ fn union_decodes_only_through_validate() {
         body: BytesM::default(),
     };
     let u: Untrusted<Reply> = txs::decode(&txs::encode(&empty).unwrap()).unwrap();
-    assert_eq!(u.validate(&()), Err("empty body"));
+    assert_eq!(u.validate(&()).map_err(|r| r.error), Err("empty body"));
 
     let u: Untrusted<Reply> = txs::decode(&txs::encode(&Reply::FALSE).unwrap()).unwrap();
     assert_eq!(u.validate(&()), Ok(Reply::FALSE));
+}
+
+/// A refused value comes back unchecked, and passes once the receiver knows
+/// its signer.
+#[test]
+fn a_refused_value_comes_back_to_be_checked_again() {
+    let bytes = txs::encode(&envelope(7, *b"key7")).unwrap();
+    let u: Untrusted<Envelope> = txs::decode(&bytes).unwrap();
+
+    let Refused { value, error } = u.validate(&Keys(Vec::new())).unwrap_err();
+    assert_eq!(error, "unknown signer");
+    assert_eq!(value, Untrusted::new(envelope(7, *b"key7")));
+    assert_eq!(
+        value.validate(&Keys(vec![(7, *b"key7")])),
+        Ok(envelope(7, *b"key7"))
+    );
+}
+
+/// The claims are readable unchecked, a forged signature's included.
+#[test]
+fn claims_are_readable_before_the_check() {
+    let bytes = txs::encode(&envelope(7, *b"nope")).unwrap();
+    let u: Untrusted<Envelope> = txs::decode(&bytes).unwrap();
+    assert_eq!(u.claims(), 7);
+    assert!(u.validate(&Keys(vec![(7, *b"key7")])).is_err());
 }
 
 #[test]
