@@ -39,6 +39,14 @@ impl Validate for Envelope {
     }
 }
 
+/// What an envelope shows before its check: the signer it names.
+impl Claims for Envelope {
+    type Claimed<'a> = u32;
+    fn claims(&self) -> u32 {
+        self.signer
+    }
+}
+
 impl Validate for Reply {
     type Context<'a> = ();
     type Error = &'static str;
@@ -47,14 +55,6 @@ impl Validate for Reply {
             Reply::TRUE { body } if body.is_empty() => Err("empty body"),
             _ => Ok(()),
         }
-    }
-}
-
-/// What an envelope shows before its check: the signer it names.
-impl Claims for Envelope {
-    type Claims<'a> = u32;
-    fn claims(&self) -> u32 {
-        self.signer
     }
 }
 
@@ -84,7 +84,7 @@ fn struct_decodes_only_through_validate() {
 
     let bad = txs::encode(&envelope(7, *b"nope")).unwrap();
     let u: Untrusted<Envelope> = txs::decode(&bad).unwrap();
-    assert_eq!(u.validate(&keys).map_err(|r| r.error), Err("bad signature"));
+    assert_eq!(u.validate(&keys).unwrap_err().error, "bad signature");
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn union_decodes_only_through_validate() {
         body: BytesM::default(),
     };
     let u: Untrusted<Reply> = txs::decode(&txs::encode(&empty).unwrap()).unwrap();
-    assert_eq!(u.validate(&()).map_err(|r| r.error), Err("empty body"));
+    assert_eq!(u.validate(&()).unwrap_err().error, "empty body");
 
     let u: Untrusted<Reply> = txs::decode(&txs::encode(&Reply::FALSE).unwrap()).unwrap();
     assert_eq!(u.validate(&()), Ok(Reply::FALSE));
@@ -149,14 +149,14 @@ impl Validate for Note {
 }
 
 impl Claims for Note {
-    type Claims<'a> = &'a [u8];
+    type Claimed<'a> = &'a [u8];
     fn claims(&self) -> &[u8] {
         self.body.as_ref()
     }
 }
 
 #[test]
-fn a_check_can_borrow_its_context_and_a_claim_its_value() {
+fn a_check_and_a_claim_can_borrow() {
     let note = Note {
         signer: 7,
         signature: *b"key7",

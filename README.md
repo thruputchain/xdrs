@@ -11,7 +11,7 @@ This package provides:
 - Type `Untrusted` and trait `Validate`, for values that must be checked
   before they are used: a type derived with `#[xdr(untrusted)]` decodes
   only as `Untrusted<T>`, which yields the `T` through its one `Validate`
-  impl, and shows only what its `Claims` impl allows before
+  impl, and shows only what its `Claims` impl allows before the check
 
 - Traits `serialize::Reader` and `serialize::Writer`, for converting
   between the XDR data model and some serialization format

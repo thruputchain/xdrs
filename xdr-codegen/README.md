@@ -255,9 +255,9 @@ checked before it is used, such as a request signed by its sender. The type
 is derived with `#[xdr(untrusted)]`, so `T` itself has no `ReadXDR`: only
 `xdrs::Untrusted<T>` decodes, and the `T` comes out of it through
 `Untrusted::validate`, with the type's one `xdrs::Validate` impl. The orphan
-rule puts that impl in the crate that includes the generated module, which
+rule puts that impl in the crate that includes the generated module. The impl
 also says what the receiver supplies (its `Context`, often a trait object the
-receiver implements) and, with `xdrs::Claims`, what the value shows before
+receiver implements), and an `xdrs::Claims` impl what the value shows before
 the check. It still encodes as before, and so does `Untrusted<T>`, which can
 be hashed or relayed without being checked.
 

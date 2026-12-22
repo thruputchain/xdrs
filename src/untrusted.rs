@@ -18,6 +18,7 @@ use crate::serialize::writer_unchecked::WriterUnchecked;
 use crate::write_xdr::WriteXDR;
 #[cfg(feature = "alloc")]
 use alloc::boxed::Box;
+use core::fmt;
 use core::marker::PhantomData;
 
 /// A `T` decoded from the wire that nobody has checked yet.
@@ -78,12 +79,12 @@ pub trait Validate {
 /// not checked, and do not give the `T` back.
 pub trait Claims {
     /// The claimed fields.
-    type Claims<'a>
+    type Claimed<'a>
     where
         Self: 'a;
 
     /// The claims of `self`.
-    fn claims(&self) -> Self::Claims<'_>;
+    fn claims(&self) -> Self::Claimed<'_>;
 }
 
 /// A value that failed its check, given back unchecked with the reason, so
@@ -95,12 +96,12 @@ pub struct Refused<T: Validate> {
     pub error: T::Error,
 }
 
-impl<T: Validate> core::fmt::Debug for Refused<T>
+impl<T: Validate> fmt::Debug for Refused<T>
 where
-    T: core::fmt::Debug,
-    T::Error: core::fmt::Debug,
+    T: fmt::Debug,
+    T::Error: fmt::Debug,
 {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Refused")
             .field("value", &self.value)
             .field("error", &self.error)
@@ -170,7 +171,7 @@ impl<T> Untrusted<T> {
     }
 
     /// What the value claims, unchecked (see [`Claims`]).
-    pub fn claims(&self) -> T::Claims<'_>
+    pub fn claims(&self) -> T::Claimed<'_>
     where
         T: Claims,
     {

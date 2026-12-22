@@ -959,8 +959,8 @@ mod untrusted {
             other.hash = Hash::new([8; 32]);
             let ruling = client.submit_signed(&good, 1).await.unwrap();
             assert_eq!(
-                ruling.validate(&other).map_err(|r| r.error),
-                Err("ruling for another transaction")
+                ruling.validate(&other).unwrap_err().error,
+                "ruling for another transaction"
             );
         });
     }
@@ -1015,10 +1015,7 @@ mod untrusted {
             assert_eq!(back.validate(&keys), Ok(request(7, *b"key7")));
             let relayed = xdrs::Untrusted::new(request(7, *b"nope"));
             let back = client.echo_signed(&relayed).await.unwrap();
-            assert_eq!(
-                back.validate(&keys).map_err(|r| r.error),
-                Err("bad signature")
-            );
+            assert_eq!(back.validate(&keys).unwrap_err().error, "bad signature");
         });
     }
 
