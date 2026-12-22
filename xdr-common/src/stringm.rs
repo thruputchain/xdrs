@@ -176,6 +176,33 @@ impl<const MAX: u32> Default for StringM<MAX> {
 }
 
 impl<const MAX: u32> StringM<MAX> {
+    /// Builds a `StringM` over static bytes without copying, usable in `const`
+    /// contexts, so a value holding it can be encoded at compile time with
+    /// `xdrs::cxs::const_encode!` or `xdrs::txs::const_encode!`.
+    ///
+    /// ```ignore
+    /// const S: &[u8] = &xdrs::cxs::const_encode!(Named { name: unsafe { StringM::from_static(b"Name") } });
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics (a compile error in a `const`) if `s` is longer than `MAX`.
+    ///
+    /// # Safety
+    ///
+    /// With feature `alloc` the result does not own its buffer: it must never
+    /// be dropped, grown, shrunk or written to, or have its buffer taken (for
+    /// example with `into_inner`), and may only be read. Build it inside
+    /// `const_encode!`, which forgets the value after encoding it, or behind a
+    /// shared reference in a `const` or `static` item. Without `alloc` it is
+    /// always safe. See [`vec_from_static`](crate::vec_from_static).
+    #[must_use]
+    pub const unsafe fn from_static(s: &'static [u8]) -> Self {
+        assert!(s.len() <= MAX as usize, "length exceeds MAX");
+        // SAFETY: forwarded to the caller.
+        Self(unsafe { crate::vec_from_static(s) })
+    }
+
     /// The maximum length as a compile-time constant.
     pub const MAX_LEN: usize = { MAX as usize };
 

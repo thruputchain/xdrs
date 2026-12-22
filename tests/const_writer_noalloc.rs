@@ -1,9 +1,10 @@
 //! Tests const writers for `VecM`/`BytesM`/`StringM` with non-empty data.
 //!
-//! Non-empty containers can only be constructed in const contexts in
-//! no-`alloc` builds, where they wrap `&'static [T]`. This file compiles to
-//! nothing when the `alloc` feature is enabled; the empty-container const
-//! cases (and runtime size checks) live in tests/const_writer.rs.
+//! Here non-empty containers are built directly from `&'static [T]`, which
+//! is their storage in no-`alloc` builds. This file compiles to nothing when
+//! the `alloc` feature is enabled; the empty-container const cases (and
+//! runtime size checks) live in tests/const_writer.rs, and non-empty ones
+//! built with `from_static` in either build in tests/const_encode.rs.
 #![cfg(not(feature = "alloc"))]
 
 use core::mem::MaybeUninit;

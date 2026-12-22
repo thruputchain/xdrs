@@ -40,7 +40,7 @@
 extern crate alloc;
 
 mod cfg;
-pub use cfg::{Box, Vec, box_as_ref};
+pub use cfg::{Box, Vec, box_as_ref, vec_from_static};
 
 mod error;
 pub use error::*;

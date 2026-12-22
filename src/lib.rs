@@ -108,6 +108,9 @@ pub mod chunked;
 // The abstract interface for serialization formats
 pub mod serialize;
 
+// Compile-time encoding of values built in a `const`
+mod const_encode;
+
 // CXS serialization
 pub mod cxs;
 

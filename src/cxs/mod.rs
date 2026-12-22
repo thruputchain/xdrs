@@ -17,6 +17,9 @@ mod put;
 pub mod const_writer;
 pub use const_writer::ConstWriter;
 
+#[doc(inline)]
+pub use crate::__cxs_const_encode as const_encode;
+
 pub mod max_size;
 pub use max_size::ConstMaxSize;
 

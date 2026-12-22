@@ -196,6 +196,33 @@ impl<T: StaticIfNoAlloc, const MAX: u32> Default for VecM<T, MAX> {
 
 #[allow(private_bounds)]
 impl<T: StaticIfNoAlloc, const MAX: u32> VecM<T, MAX> {
+    /// Builds a `VecM` over static elements without copying, usable in `const`
+    /// contexts, so a value holding it can be encoded at compile time with
+    /// `xdrs::cxs::const_encode!` or `xdrs::txs::const_encode!`.
+    ///
+    /// ```ignore
+    /// const IDS: &[u8] = &xdrs::cxs::const_encode!(Ids { ids: unsafe { VecM::from_static(&[1u32, 2, 3]) } });
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics (a compile error in a `const`) if `s` is longer than `MAX`.
+    ///
+    /// # Safety
+    ///
+    /// With feature `alloc` the result does not own its buffer: it must never
+    /// be dropped, grown, shrunk or written to, or have its buffer taken (for
+    /// example with `into_inner`), and may only be read. Build it inside
+    /// `const_encode!`, which forgets the value after encoding it, or behind a
+    /// shared reference in a `const` or `static` item. Without `alloc` it is
+    /// always safe. See [`vec_from_static`](crate::vec_from_static).
+    #[must_use]
+    pub const unsafe fn from_static(s: &'static [T]) -> Self {
+        assert!(s.len() <= MAX as usize, "length exceeds MAX");
+        // SAFETY: forwarded to the caller.
+        Self(unsafe { crate::vec_from_static(s) })
+    }
+
     /// The maximum length as a compile-time constant.
     pub const MAX_LEN: usize = { MAX as usize };
 

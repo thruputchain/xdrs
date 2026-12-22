@@ -240,6 +240,10 @@ name = "const_writer_noalloc"
 required-features = ["derive"]
 
 [[test]]
+name = "const_encode"
+required-features = ["derive"]
+
+[[test]]
 name = "noalloc_box"
 required-features = ["derive"]
 
