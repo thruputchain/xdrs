@@ -6,13 +6,15 @@
 use core::mem::MaybeUninit;
 use xdrs::{BytesM, StringM, VecM, cxs, txs};
 
-fn cxs_runtime<'a, T: xdrs::WriteXDR>(val: &T, buf: &'a mut [MaybeUninit<u8>]) -> &'a [u8] {
+/// Runtime-encode `val` with CXS into a fixed buffer, returning the bytes.
+fn cxs_runtime_encode<'a, T: xdrs::WriteXDR>(val: &T, buf: &'a mut [MaybeUninit<u8>]) -> &'a [u8] {
     let n = cxs::encode_into(val, buf).unwrap();
     // SAFETY: encode_into initialized the first `n` bytes.
     unsafe { buf[..n].assume_init_ref() }
 }
 
-fn txs_runtime<'a, T: xdrs::WriteXDR>(val: &T, buf: &'a mut [MaybeUninit<u8>]) -> &'a [u8] {
+/// Runtime-encode `val` with TXS into a fixed buffer, returning the bytes.
+fn txs_runtime_encode<'a, T: xdrs::WriteXDR>(val: &T, buf: &'a mut [MaybeUninit<u8>]) -> &'a [u8] {
     let n = txs::encode_into(val, buf).unwrap();
     // SAFETY: encode_into initialized the first `n` bytes.
     unsafe { buf[..n].assume_init_ref() }
@@ -43,7 +45,7 @@ pub struct Nested {
     pub tail: Option<BytesM<8>>,
 }
 
-const DOGWOOD: &[u8] = &cxs::const_encode!(DomainSeparator {
+const DOGWOOD_CXS: &[u8] = &cxs::const_encode!(DomainSeparator {
     ext: ExtensionPoint::_0,
     domain_separator: unsafe { BytesM::from_static(b"DogwoodDelivery") },
 });
@@ -62,9 +64,9 @@ const DOGWOOD_VALUE: &DomainSeparator = &DomainSeparator {
 
 #[test]
 fn bytesm_const_encode_cxs() {
-    assert_eq!(DOGWOOD, b"\x00\x0fDogwoodDelivery");
+    assert_eq!(DOGWOOD_CXS, b"\x00\x0fDogwoodDelivery");
     let mut buf = [MaybeUninit::uninit(); 64];
-    assert_eq!(DOGWOOD, cxs_runtime(DOGWOOD_VALUE, &mut buf));
+    assert_eq!(DOGWOOD_CXS, cxs_runtime_encode(DOGWOOD_VALUE, &mut buf));
 }
 
 #[test]
@@ -74,7 +76,7 @@ fn bytesm_const_encode_txs() {
         b"\x00\x00\x00\x00\x00\x00\x00\x0fDogwoodDelivery\x00"
     );
     let mut buf = [MaybeUninit::uninit(); 64];
-    assert_eq!(DOGWOOD_TXS, txs_runtime(DOGWOOD_VALUE, &mut buf));
+    assert_eq!(DOGWOOD_TXS, txs_runtime_encode(DOGWOOD_VALUE, &mut buf));
 }
 
 /// With `alloc`, a heap-built value encodes to the same bytes.
@@ -85,19 +87,19 @@ fn bytesm_const_encode_matches_heap_value() {
         ext: ExtensionPoint::_0,
         domain_separator: BytesM::try_from(b"DogwoodDelivery".to_vec()).unwrap(),
     };
-    assert_eq!(DOGWOOD, cxs::encode(&heap).unwrap().as_slice());
+    assert_eq!(DOGWOOD_CXS, cxs::encode(&heap).unwrap().as_slice());
     assert_eq!(DOGWOOD_TXS, txs::encode(&heap).unwrap().as_slice());
     assert_eq!(&heap.domain_separator, &DOGWOOD_VALUE.domain_separator);
 }
 
-const EMPTY: &[u8] = &cxs::const_encode!(DomainSeparator {
+const EMPTY_CXS: &[u8] = &cxs::const_encode!(DomainSeparator {
     ext: ExtensionPoint::_0,
     domain_separator: unsafe { BytesM::from_static(b"") },
 });
 
 #[test]
 fn empty_bytesm_const_encode() {
-    assert_eq!(EMPTY, b"\x00\x00");
+    assert_eq!(EMPTY_CXS, b"\x00\x00");
 }
 
 const NAMED_VALUE: &Named = &Named {
@@ -105,7 +107,7 @@ const NAMED_VALUE: &Named = &Named {
     ids: unsafe { VecM::from_static(&[1, 70_000, u32::MAX]) },
 };
 
-const NAMED: &[u8] = &cxs::const_encode!(Named {
+const NAMED_CXS: &[u8] = &cxs::const_encode!(Named {
     name: unsafe { StringM::from_static(b"dogwood") },
     ids: unsafe { VecM::from_static(&[1, 70_000, u32::MAX]) },
 });
@@ -118,8 +120,8 @@ const NAMED_TXS: &[u8] = &txs::const_encode!(Named {
 #[test]
 fn stringm_and_vecm_const_encode() {
     let mut buf = [MaybeUninit::uninit(); 64];
-    assert_eq!(NAMED, cxs_runtime(NAMED_VALUE, &mut buf));
-    assert_eq!(NAMED_TXS, txs_runtime(NAMED_VALUE, &mut buf));
+    assert_eq!(NAMED_CXS, cxs_runtime_encode(NAMED_VALUE, &mut buf));
+    assert_eq!(NAMED_TXS, txs_runtime_encode(NAMED_VALUE, &mut buf));
 }
 
 // Elements that hold `from_static` data go in a const item first: an
@@ -135,7 +137,7 @@ const SEPS: &[DomainSeparator] = &[
     },
 ];
 
-const NESTED: &[u8] = &cxs::const_encode!(Nested {
+const NESTED_CXS: &[u8] = &cxs::const_encode!(Nested {
     seps: unsafe { VecM::from_static(SEPS) },
     tail: Some(unsafe { BytesM::from_static(b"zz") }),
 });
@@ -147,9 +149,9 @@ const NESTED_VALUE: &Nested = &Nested {
 
 #[test]
 fn nested_const_encode() {
-    assert_eq!(NESTED, b"\x02\x00\x01a\x00\x02bc\x01\x02zz");
+    assert_eq!(NESTED_CXS, b"\x02\x00\x01a\x00\x02bc\x01\x02zz");
     let mut buf = [MaybeUninit::uninit(); 64];
-    assert_eq!(NESTED, cxs_runtime(NESTED_VALUE, &mut buf));
+    assert_eq!(NESTED_CXS, cxs_runtime_encode(NESTED_VALUE, &mut buf));
 }
 
 #[test]
@@ -180,11 +182,11 @@ pub struct Empties {
     pub items: VecM<Empty, 4>,
 }
 
-const EMPTIES: &[u8] = &cxs::const_encode!(Empties {
+const EMPTIES_CXS: &[u8] = &cxs::const_encode!(Empties {
     items: unsafe { VecM::from_static(&[Empty {}, Empty {}, Empty {}]) },
 });
 
-const NO_EMPTIES: &[u8] = &cxs::const_encode!(Empties {
+const NO_EMPTIES_CXS: &[u8] = &cxs::const_encode!(Empties {
     items: unsafe { VecM::from_static(&[]) },
 });
 
@@ -194,11 +196,11 @@ const EMPTIES_VALUE: &Empties = &Empties {
 
 #[test]
 fn zero_sized_elements_const_encode() {
-    assert_eq!(EMPTIES, b"\x03");
-    assert_eq!(NO_EMPTIES, b"\x00");
+    assert_eq!(EMPTIES_CXS, b"\x03");
+    assert_eq!(NO_EMPTIES_CXS, b"\x00");
     assert_eq!(EMPTIES_VALUE.items.as_slice().len(), 3);
     let mut buf = [MaybeUninit::uninit(); 8];
-    assert_eq!(EMPTIES, cxs_runtime(EMPTIES_VALUE, &mut buf));
+    assert_eq!(EMPTIES_CXS, cxs_runtime_encode(EMPTIES_VALUE, &mut buf));
 }
 
 // On 32-bit targets a zero-sized slice can be longer than `isize::MAX`,

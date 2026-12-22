@@ -191,7 +191,7 @@ impl<const MAX: u32> StringM<MAX> {
     /// # Safety
     ///
     /// The result must never be dropped, grown, shrunk or written to, or have
-    /// its buffer taken (for example with `into_inner`), and may only be read.
+    /// its buffer taken (for example with `into_vec`), and may only be read.
     /// Build it inside `const_encode!`, which forgets the value after encoding
     /// it, or behind a shared reference in a `const` or `static` item.
     ///

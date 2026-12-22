@@ -209,19 +209,23 @@ pub const unsafe fn vec_from_static<T>(s: &'static [T]) -> Vec<T> {
     };
     assert!(
         probe[(ptr_at + 1) % 3].is_null() && probe[(ptr_at + 2) % 3].is_null(),
-        "vec_from_static: unexpected Vec layout"
+        "vec_from_static: pointer word not isolated"
     );
-    // Of the two other words, find the length: put 1 in the first and 0 in
-    // the second, and see which one `len()` reads.
-    let (a, b) = ((ptr_at + 1) % 3, (ptr_at + 2) % 3);
+    // Of the two other words, find the length: put 1 in the word guessed to be
+    // the length and 0 in the other, and see which one `len()` reads.
+    let (probe_len_at, probe_cap_at) = ((ptr_at + 1) % 3, (ptr_at + 2) % 3);
     let mut raw = [without_provenance::<T>(0); 3];
     raw[ptr_at] = probe[ptr_at];
-    raw[a] = without_provenance(1);
+    raw[probe_len_at] = without_provenance(1);
     // SAFETY: a dangling non-null pointer and the words 1 and 0 make a valid
-    // `Vec` value whichever of `a` and `b` is the capacity. Only `len()` is
+    // `Vec` value whichever of the two words is the capacity. Only `len()` is
     // read, which reads the length word; the value is forgotten, not dropped.
     let v: Vec<T> = unsafe { transmute(raw) };
-    let (len_at, cap_at) = if v.len() == 1 { (a, b) } else { (b, a) };
+    let (len_at, cap_at) = if v.len() == 1 {
+        (probe_len_at, probe_cap_at)
+    } else {
+        (probe_cap_at, probe_len_at)
+    };
     forget(v);
 
     let capacity = if size_of::<T>() == 0 { 0 } else { s.len() };
@@ -243,7 +247,7 @@ pub const unsafe fn vec_from_static<T>(s: &'static [T]) -> Vec<T> {
     };
     assert!(
         v.len() == s.len() && v.capacity() == expected_capacity,
-        "vec_from_static: unexpected Vec layout"
+        "vec_from_static: unexpected len/capacity"
     );
     v
 }
