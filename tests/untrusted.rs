@@ -111,6 +111,65 @@ fn union_decodes_only_through_validate() {
     assert_eq!(u.validate(&()), Ok(Reply::FALSE));
 }
 
+/// A receiver's state, which a check consults through a trait object that
+/// borrows it.
+trait Signers {
+    fn key(&self, signer: u32) -> Option<[u8; 4]>;
+}
+
+/// The keys a receiver holds, borrowed.
+struct Keyring<'k>(&'k [(u32, [u8; 4])]);
+
+impl Signers for Keyring<'_> {
+    fn key(&self, signer: u32) -> Option<[u8; 4]> {
+        self.0
+            .iter()
+            .find(|(id, _)| *id == signer)
+            .map(|(_, key)| *key)
+    }
+}
+
+/// Checked against a borrowed receiver, and claiming a borrowed field.
+#[derive(Clone, Debug, PartialEq, ReadXDR, WriteXDR)]
+#[xdr(untrusted)]
+struct Note {
+    signer: u32,
+    signature: [u8; 4],
+    body: BytesM<64>,
+}
+
+impl Validate for Note {
+    type Context<'a> = dyn Signers + 'a;
+    type Error = &'static str;
+    fn validate(&self, signers: &(dyn Signers + '_)) -> Result<(), &'static str> {
+        (signers.key(self.signer) == Some(self.signature))
+            .then_some(())
+            .ok_or("bad signature")
+    }
+}
+
+impl Claims for Note {
+    type Claims<'a> = &'a [u8];
+    fn claims(&self) -> &[u8] {
+        self.body.as_ref()
+    }
+}
+
+#[test]
+fn a_check_can_borrow_its_context_and_a_claim_its_value() {
+    let note = Note {
+        signer: 7,
+        signature: *b"key7",
+        body: vec![1, 2, 3].try_into().unwrap(),
+    };
+    let u: Untrusted<Note> = txs::decode(&txs::encode(&note).unwrap()).unwrap();
+    let claimed: &[u8] = u.claims();
+    assert_eq!(claimed, [1, 2, 3]);
+
+    let signers = vec![(7, *b"key7")];
+    assert_eq!(u.validate(&Keyring(&signers)), Ok(note));
+}
+
 /// A refused value comes back unchecked, and passes once the receiver knows
 /// its signer.
 #[test]
