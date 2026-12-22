@@ -122,7 +122,7 @@ pub use chunked::*;
 pub use discrim::*;
 pub use encodes_as::*;
 pub use read_xdr::*;
-pub use untrusted::{Claims, Decoded, FromWire, Refused, Untrusted, Validate};
+pub use untrusted::{Claims, Decoded, FromWire, Untrusted, Validate};
 pub use write_xdr::*;
 
 pub use serialize::reader::ReadError;

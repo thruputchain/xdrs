@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "repr")]
 #[allow(unused_imports)]
 use xdrs::xdr_repr::*;
-use xdrs::{BytesM, Claims, ReadXDR, Refused, Untrusted, Validate, WriteXDR, txs};
+use xdrs::{BytesM, Claims, ReadXDR, Untrusted, Validate, WriteXDR, txs};
 
 #[derive(Clone, Debug, PartialEq, ReadXDR, WriteXDR)]
 #[cfg_attr(feature = "repr", derive(xdrs::XDR))]
@@ -84,7 +84,7 @@ fn struct_decodes_only_through_validate() {
 
     let bad = txs::encode(&envelope(7, *b"nope")).unwrap();
     let u: Untrusted<Envelope> = txs::decode(&bad).unwrap();
-    assert_eq!(u.validate(&keys).unwrap_err().error, "bad signature");
+    assert_eq!(u.validate(&keys), Err("bad signature"));
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn union_decodes_only_through_validate() {
         body: BytesM::default(),
     };
     let u: Untrusted<Reply> = txs::decode(&txs::encode(&empty).unwrap()).unwrap();
-    assert_eq!(u.validate(&()).unwrap_err().error, "empty body");
+    assert_eq!(u.validate(&()), Err("empty body"));
 
     let u: Untrusted<Reply> = txs::decode(&txs::encode(&Reply::FALSE).unwrap()).unwrap();
     assert_eq!(u.validate(&()), Ok(Reply::FALSE));
@@ -168,22 +168,6 @@ fn a_check_and_a_claim_can_borrow() {
 
     let signers = vec![(7, *b"key7")];
     assert_eq!(u.validate(&Keyring(&signers)), Ok(note));
-}
-
-/// A refused value comes back unchecked, and passes once the receiver knows
-/// its signer.
-#[test]
-fn a_refused_value_comes_back_to_be_checked_again() {
-    let bytes = txs::encode(&envelope(7, *b"key7")).unwrap();
-    let u: Untrusted<Envelope> = txs::decode(&bytes).unwrap();
-
-    let Refused { value, error } = u.validate(&Keys(Vec::new())).unwrap_err();
-    assert_eq!(error, "unknown signer");
-    assert_eq!(value, Untrusted::new(envelope(7, *b"key7")));
-    assert_eq!(
-        value.validate(&Keys(vec![(7, *b"key7")])),
-        Ok(envelope(7, *b"key7"))
-    );
 }
 
 /// The claims are readable unchecked, a forged signature's included.

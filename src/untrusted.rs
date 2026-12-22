@@ -18,7 +18,6 @@ use crate::serialize::writer_unchecked::WriterUnchecked;
 use crate::write_xdr::WriteXDR;
 #[cfg(feature = "alloc")]
 use alloc::boxed::Box;
-use core::fmt;
 use core::marker::PhantomData;
 
 /// A `T` decoded from the wire that nobody has checked yet.
@@ -87,61 +86,19 @@ pub trait Claims {
     fn claims(&self) -> Self::Claimed<'_>;
 }
 
-/// A value that failed its check, given back unchecked with the reason, so
-/// that it can be checked again later: once the receiver knows more, say.
-pub struct Refused<T: Validate> {
-    /// The value, still unchecked.
-    pub value: Untrusted<T>,
-    /// Why it failed.
-    pub error: T::Error,
-}
-
-impl<T: Validate> fmt::Debug for Refused<T>
-where
-    T: fmt::Debug,
-    T::Error: fmt::Debug,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Refused")
-            .field("value", &self.value)
-            .field("error", &self.error)
-            .finish()
-    }
-}
-
-impl<T: Validate> PartialEq for Refused<T>
-where
-    T: PartialEq,
-    T::Error: PartialEq,
-{
-    fn eq(&self, other: &Self) -> bool {
-        self.value == other.value && self.error == other.error
-    }
-}
-
-impl<T: Validate> Eq for Refused<T>
-where
-    T: Eq,
-    T::Error: Eq,
-{
-}
-
 impl<T> Untrusted<T> {
     /// Wraps a value. Wrapping is always safe; only unwrapping is checked.
     pub const fn new(value: T) -> Self {
         Self(value)
     }
 
-    /// The value, if it passes `T`'s check in `ctx`; otherwise the value,
-    /// still unchecked, and why it failed.
-    pub fn validate(self, ctx: &T::Context<'_>) -> Result<T, Refused<T>>
+    /// The value, if it passes `T`'s check in `ctx`.
+    pub fn validate(self, ctx: &T::Context<'_>) -> Result<T, T::Error>
     where
         T: Validate,
     {
-        match self.0.validate(ctx) {
-            Ok(()) => Ok(self.0),
-            Err(error) => Err(Refused { value: self, error }),
-        }
+        self.0.validate(ctx)?;
+        Ok(self.0)
     }
 
     /// A borrow of the value, if it passes `T`'s check in `ctx`. The value
