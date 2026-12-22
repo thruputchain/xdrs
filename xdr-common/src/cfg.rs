@@ -207,8 +207,15 @@ pub const unsafe fn vec_from_static<T>(s: &'static [T]) -> Vec<T> {
     // The caller guarantees the `Vec` is never dropped or mutated, so the
     // allocator never sees the non-heap buffer.
     let v: Vec<T> = unsafe { transmute(raw) };
+    // A `Vec` of zero-sized elements reports `usize::MAX` capacity whatever
+    // its capacity word holds.
+    let capacity = if size_of::<T>() == 0 {
+        usize::MAX
+    } else {
+        s.len()
+    };
     assert!(
-        v.len() == s.len() && v.capacity() == s.len(),
+        v.len() == s.len() && v.capacity() == capacity,
         "vec_from_static: unexpected Vec layout"
     );
     v

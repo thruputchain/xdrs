@@ -169,3 +169,34 @@ fn const_encode_in_a_fn_body() {
     });
     assert_eq!(bytes, *b"\x00\x01x");
 }
+
+// Zero-sized elements: with `alloc`, `Vec::capacity()` is `usize::MAX`
+// for them whatever the stored capacity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, xdrs::ConstWriteXDR, xdrs::WriteXDR)]
+pub struct Empty {}
+
+#[derive(Debug, xdrs::ConstWriteXDR, xdrs::WriteXDR)]
+pub struct Empties {
+    pub items: VecM<Empty, 4>,
+}
+
+const EMPTIES: &[u8] = &cxs::const_encode!(Empties {
+    items: unsafe { VecM::from_static(&[Empty {}, Empty {}, Empty {}]) },
+});
+
+const NO_EMPTIES: &[u8] = &cxs::const_encode!(Empties {
+    items: unsafe { VecM::from_static(&[]) },
+});
+
+const EMPTIES_VALUE: &Empties = &Empties {
+    items: unsafe { VecM::from_static(&[Empty {}, Empty {}, Empty {}]) },
+};
+
+#[test]
+fn zero_sized_elements_const_encode() {
+    assert_eq!(EMPTIES, b"\x03");
+    assert_eq!(NO_EMPTIES, b"\x00");
+    assert_eq!(EMPTIES_VALUE.items.as_slice().len(), 3);
+    let mut buf = [MaybeUninit::uninit(); 8];
+    assert_eq!(EMPTIES, cxs_runtime(EMPTIES_VALUE, &mut buf));
+}
