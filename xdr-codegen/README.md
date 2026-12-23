@@ -92,7 +92,7 @@ let options = xdr_codegen::ParseOptions { max_depth: 64 };
 let parsed = xdr_codegen::parse_with(&src, &options);
 ```
 
-A level takes up to 16 KiB of stack in an unoptimized build, which a
+A higher limit takes more stack, above all in an unoptimized build, which a
 `build.rs` usually is.
 
 ## Formatting `.x` files
