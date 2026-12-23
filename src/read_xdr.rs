@@ -553,10 +553,11 @@ impl<'r> ReadXDR<'r> for () {
     }
 }
 
-/// An enum with no members: every discriminant is a bad one.
+/// There is no value to read, so this is always an error and consumes no
+/// input. It reports the discriminant 0, not knowing the one that led here.
 impl<'r> ReadXDR<'r> for Infallible {
-    fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
-        Err(ReadError::bad_discriminator(r.read_i32()?))
+    fn read_xdr<R: Reader<'r>>(_r: &mut R) -> ReadResult<Self> {
+        Err(ReadError::bad_discriminator(0))
     }
 }
 
