@@ -6,7 +6,7 @@
 
 use xdrs::BytesM;
 
-use crate::rpc_msg;
+use crate::{connection::frame_rpc_record, rpc_msg};
 use thruput_rpc_api::RpcError;
 
 #[allow(unreachable_pub)]
@@ -166,14 +166,13 @@ pub fn as_received(err: RpcError) -> RpcError {
 
 /// Encode an [`RpcError`] as a complete framed error record for the given xid.
 #[allow(unreachable_pub)]
+#[expect(
+    clippy::expect_used,
+    reason = "framing fails only for a record too long for its mark"
+)]
 pub fn to_error_record(err: &RpcError, xid: u32) -> Vec<u8> {
-    let msg = to_rpc_msg(err, xid);
-    let header_bytes = xdrs::txs::encode(&msg).unwrap();
-    let msg_len: u32 = (header_bytes.len() as u32) | 0x8000_0000;
-    let mut buf = Vec::with_capacity(4 + header_bytes.len());
-    buf.extend_from_slice(&msg_len.to_be_bytes());
-    buf.extend_from_slice(&header_bytes);
-    buf
+    frame_rpc_record(Vec::new(), &to_rpc_msg(err, xid), &[])
+        .expect("an error reply is a few fixed-size words")
 }
 
 #[cfg(test)]

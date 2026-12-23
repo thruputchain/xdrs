@@ -72,16 +72,26 @@ use crate::{
     tasks::dispatch::CatchUnwind,
 };
 
-/// The calls waiting on one end, as a connection keeps them.
+/// Names one of a link's two ends.
+#[derive(Clone, Copy, Debug)]
+enum Side {
+    A,
+    B,
+}
+
+/// One end of a link: what it serves, and the calls waiting on its answers
+/// as a connection keeps them.
 #[derive(Debug)]
-struct Calls {
+struct End {
+    services: ServiceMap,
     state: StdMutex<ConnectionState>,
     pending: AtomicUsize,
 }
 
-impl Calls {
-    fn new() -> Self {
+impl End {
+    fn new(services: ServiceMap) -> Self {
         Self {
+            services,
             state: StdMutex::new(ConnectionState::new()),
             pending: AtomicUsize::new(0),
         }
@@ -91,10 +101,9 @@ impl Calls {
 /// Everything the two ends of a link share.
 #[derive(Debug)]
 struct Inner {
-    /// What each end serves, in the order given to [`LoopbackLink::connect`].
-    ends: [Arc<ServiceMap>; 2],
-    /// The calls waiting on an answer from each end, indexed like `ends`.
-    calls: [Calls; 2],
+    /// The ends, in the order given to [`LoopbackLink::connect`].
+    a: End,
+    b: End,
     /// One-way latency, in nanoseconds.
     latency: AtomicU64,
     poisoned: AtomicBool,
@@ -103,6 +112,13 @@ struct Inner {
 }
 
 impl Inner {
+    fn end(&self, side: Side) -> &End {
+        match side {
+            Side::A => &self.a,
+            Side::B => &self.b,
+        }
+    }
+
     fn latency(&self) -> Duration {
         Duration::from_nanos(self.latency.load(Ordering::Relaxed))
     }
@@ -129,8 +145,8 @@ impl LoopbackLink {
     pub fn connect(a: ServiceMap, b: ServiceMap) -> Self {
         Self {
             inner: Arc::new(Inner {
-                ends: [Arc::new(a), Arc::new(b)],
-                calls: [Calls::new(), Calls::new()],
+                a: End::new(a),
+                b: End::new(b),
                 latency: AtomicU64::new(0),
                 poisoned: AtomicBool::new(false),
                 poison: Notify::new(),
@@ -162,13 +178,13 @@ impl LoopbackLink {
     /// [`connect`](Self::connect): the first sends into `b`, the second
     /// into `a`. Senders are cheap to clone and share this link.
     pub fn senders(&self) -> (LoopbackSender, LoopbackSender) {
-        (self.sender_to(1), self.sender_to(0))
+        (self.sender_to(Side::B), self.sender_to(Side::A))
     }
 
-    fn sender_to(&self, end: usize) -> LoopbackSender {
+    fn sender_to(&self, to: Side) -> LoopbackSender {
         LoopbackSender {
             inner: self.inner.clone(),
-            to: end,
+            to,
         }
     }
 
@@ -177,8 +193,8 @@ impl LoopbackLink {
     /// call in flight is dropped where it is, handler included.
     pub fn poison(&self) {
         self.inner.poisoned.store(true, Ordering::SeqCst);
-        for calls in &self.inner.calls {
-            lock(&calls.state).poison();
+        for end in [&self.inner.a, &self.inner.b] {
+            lock(&end.state).poison();
         }
         self.inner.poison.notify_waiters();
     }
@@ -194,25 +210,21 @@ type HandlerFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, RpcError>> 
 /// Drops the handler under a panic guard, so a destructor that panics
 /// cannot unwind into a caller whose call was poisoned. Panics while
 /// polling are the outer [`CatchUnwind`]'s to catch.
-struct GuardDrop<'a>(Option<HandlerFuture<'a>>);
+struct GuardDrop<'a>(HandlerFuture<'a>);
 
 impl Future for GuardDrop<'_> {
     type Output = Result<Vec<u8>, RpcError>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        self.0
-            .as_mut()
-            .expect("polled after drop")
-            .as_mut()
-            .poll(cx)
+        self.0.as_mut().poll(cx)
     }
 }
 
 impl Drop for GuardDrop<'_> {
     fn drop(&mut self) {
-        if let Some(handler) = self.0.take()
-            && let Err(panic) = std::panic::catch_unwind(AssertUnwindSafe(|| drop(handler)))
-        {
+        // A box of a zero-sized future, so this does not allocate.
+        let handler = std::mem::replace(&mut self.0, Box::pin(std::future::pending()));
+        if let Err(panic) = std::panic::catch_unwind(AssertUnwindSafe(|| drop(handler))) {
             tracing::error!("handler destructor panicked");
             discard_panic(panic);
         }
@@ -245,21 +257,24 @@ impl Drop for AbortOnDrop {
 #[derive(Clone, Debug)]
 pub struct LoopbackSender {
     inner: Arc<Inner>,
-    /// Index into `inner.ends` of the end this sender's calls go to.
-    to: usize,
+    /// The end this sender's calls go to.
+    to: Side,
 }
 
 impl LoopbackSender {
-    /// The services this sender's calls go to.
-    fn services(&self) -> &ServiceMap {
-        &self.inner.ends[self.to]
+    /// The end this sender's calls go to.
+    fn end(&self) -> &End {
+        self.inner.end(self.to)
     }
 
     /// The sender a handler on the end this sender calls gets from `peer()`.
     fn peer(&self) -> Arc<dyn RpcSender> {
         Arc::new(Self {
             inner: self.inner.clone(),
-            to: 1 - self.to,
+            to: match self.to {
+                Side::A => Side::B,
+                Side::B => Side::A,
+            },
         })
     }
 
@@ -308,9 +323,11 @@ impl LoopbackSender {
     ) -> Result<Vec<u8>, RpcError> {
         let handler = with_peer(
             self.peer(),
-            self.services().dispatch(2, progvers, proc, call.payload()),
+            self.end()
+                .services
+                .dispatch(2, progvers, proc, call.payload()),
         );
-        match CatchUnwind(GuardDrop(Some(Box::pin(handler)))).await {
+        match CatchUnwind(GuardDrop(Box::pin(handler))).await {
             Ok(result) => result,
             Err(panic) => {
                 tracing::error!(
@@ -335,7 +352,7 @@ impl LoopbackSender {
         else {
             return;
         };
-        let calls = &self.inner.calls[self.to].state;
+        let calls = &self.end().state;
         // `None`: the call was dropped while its handler finished.
         let _ = match result {
             Ok(reply) => deliver_reply(calls, xid, Ok(&reply)),
@@ -380,9 +397,12 @@ impl RpcSender for LoopbackSender {
             self.send_call_decoded(progvers, proc, call, &mut decode)
                 .await
         }?;
-        Ok(RpcResponse::from_payload(
-            reply.expect("a successful call ran its decoder"),
-        ))
+        #[expect(
+            clippy::expect_used,
+            reason = "only a reply its decoder accepted completes a call with Ok"
+        )]
+        let reply = reply.expect("a successful call ran its decoder");
+        Ok(RpcResponse::from_payload(reply))
     }
 
     /// Registers the call, answers it on a task of its own, and runs
@@ -394,7 +414,7 @@ impl RpcSender for LoopbackSender {
         call: CallBuf,
         decode: &mut (dyn for<'reply> FnMut(&'reply [u8]) -> Result<(), RpcError> + Send),
     ) -> Result<(), RpcError> {
-        let calls = &self.inner.calls[self.to];
+        let calls = self.end();
         // SAFETY: forwarded from the caller's contract.
         let slot = unsafe { CallSlot::new(decode) };
         // Declared after `slot`, so it drops (and waits out a running
@@ -407,7 +427,7 @@ impl RpcSender for LoopbackSender {
             let sender = self.clone();
             async move { sender.answer(xid, progvers, proc, call).await }
         }));
-        pending.wait().await
+        pending.wait(xid).await
     }
 
     /// Returns as soon as the call is queued; the handler runs one leg of

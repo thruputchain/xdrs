@@ -40,6 +40,10 @@ struct BufferCache {
     bytes: usize,
 }
 
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "`bytes` is the capacity of `buffers`, at most MAX_POOLED_BYTES"
+)]
 impl BufferCache {
     fn take(&mut self) -> Vec<u8> {
         let buffer = self.buffers.pop().unwrap_or_default();
@@ -174,7 +178,10 @@ impl std::fmt::Debug for Writer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let state = lock(&self.state);
         f.debug_struct("Writer")
-            .field("queued", &(state.queue.len() + state.batch.len()))
+            .field(
+                "queued",
+                &state.queue.len().saturating_add(state.batch.len()),
+            )
             .field("queued_bytes", &state.queued_bytes)
             .field("draining", &state.draining)
             .field("closed", &state.closed)
@@ -239,20 +246,17 @@ impl Writer {
                 "output backlog refuses new calls",
             ));
         }
-        state.buffered_bytes += msg.capacity();
-        state.queued_bytes += msg.len();
+        state.buffered_bytes = state.buffered_bytes.saturating_add(msg.capacity());
+        state.queued_bytes = state.queued_bytes.saturating_add(msg.len());
         state.queue.push_back(msg);
-        if !state.draining
+        let claimed = !state.draining
             && ((call && !state.reader_active)
                 || state.queued_bytes >= FLUSH_BYTES
                 || state.queue.len() >= MAX_BATCH
-                || state.reader_waiting)
-        {
-            state.draining = true;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+                || state.reader_waiting);
+        state.draining |= claimed;
+        drop(state);
+        Ok(claimed)
     }
 
     pub(crate) fn reader_active(&self) {
@@ -310,6 +314,11 @@ impl Writer {
 
     /// Write until the queue is empty or the socket is full. The caller must
     /// own the socket (`draining` is set); on `Done` this releases it.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`off` stays below the front record's length, and `buffered_bytes` \
+                  counts every record until it is retired"
+    )]
     fn drain_pass(&self) -> Drain {
         // Take the active batch and recycling storage together. This task
         // owns them until it either parks or releases the drainer.
@@ -334,29 +343,29 @@ impl Writer {
         loop {
             while !batch.is_empty() {
                 let mut slices = [io::IoSlice::new(&[]); MAX_BATCH];
-                let mut n = 0;
                 for (slot, record) in slices.iter_mut().zip(&batch) {
-                    let skip = if n == 0 { off } else { 0 };
-                    *slot = io::IoSlice::new(&record[skip..]);
-                    n += 1;
+                    *slot = io::IoSlice::new(record);
                 }
+                slices[0].advance(off);
+                let (slices, _) = slices.split_at(batch.len().min(MAX_BATCH));
                 #[cfg(test)]
                 {
                     self.write_calls.fetch_add(1, Ordering::Relaxed);
-                    self.largest_writev.fetch_max(n, Ordering::Relaxed);
+                    self.largest_writev
+                        .fetch_max(slices.len(), Ordering::Relaxed);
                 }
-                let result = match self.sock.try_write_vectored(&slices[..n]) {
+                let result = match self.sock.try_write_vectored(slices) {
                     Ok(0) => Err(io::Error::new(io::ErrorKind::WriteZero, "write returned 0")),
                     Ok(mut written) => {
-                        while written > 0 {
-                            let remaining = batch[0].len() - off;
+                        while let Some(front) = batch.front() {
+                            let remaining = front.len() - off;
                             if written < remaining {
                                 off += written;
                                 break;
                             }
                             written -= remaining;
                             off = 0;
-                            spent.push(batch.pop_front().unwrap());
+                            spent.extend(batch.pop_front());
                         }
                         Ok(())
                     }
@@ -376,6 +385,7 @@ impl Writer {
                     state.batch = batch;
                     state.batch_off = off;
                     state.spent = spent;
+                    drop(state);
                     return Drain::WouldBlock;
                 }
             }
@@ -473,26 +483,29 @@ pub(crate) fn frame_rpc_record(
 ) -> Result<Vec<u8>, ()> {
     let mut writer = xdrs::txs::buf_writer::BufWriter::from(buf);
     writer.clear();
-    writer.reserve(XDR_HEADER_ESTIMATE + payload.len());
+    writer.reserve(XDR_HEADER_ESTIMATE.saturating_add(payload.len()));
 
     // Placeholder for record length (patched below).
     xdrs::write_xdr(&0u32, &mut writer).map_err(drop)?;
     xdrs::write_xdr(header, &mut writer).map_err(drop)?;
 
-    let header_len = writer.len() - 4;
-    let total_len = header_len
-        .checked_add(payload.len())
-        .and_then(|sum| u32::try_from(sum).ok())
-        .filter(|&len| len <= 0x7FFF_FFFF)
-        .ok_or(())?;
+    let mark = record_mark(writer.len().saturating_add(payload.len()))?;
+    let mut record = Vec::from(writer);
+    *record.first_chunk_mut().ok_or(())? = mark.to_be_bytes();
+    record.extend_from_slice(payload);
+    Ok(record)
+}
 
-    let msg_len: u32 = total_len | 0x8000_0000;
-    {
-        let bytes: &mut Vec<u8> = writer.as_mut();
-        bytes[..4].copy_from_slice(&msg_len.to_be_bytes());
-        bytes.extend_from_slice(payload);
-    }
-    Ok(Vec::from(writer))
+/// The mark that starts a single-part record of `record_len` bytes, itself
+/// included. Fails when the rest is too long for its 31-bit length.
+#[inline]
+fn record_mark(record_len: usize) -> Result<u32, ()> {
+    let body_len = record_len.checked_sub(4).ok_or(())?;
+    u32::try_from(body_len)
+        .ok()
+        .filter(|&len| len <= 0x7FFF_FFFF)
+        .map(|len| len | 0x8000_0000)
+        .ok_or(())
 }
 
 /// Frame an outgoing call in place.
@@ -513,15 +526,8 @@ pub(crate) fn frame_call(
     const { assert!(CallBuf::PREFIX_LEN == 4 + 4 * CALL_HEADER_WORDS) };
 
     let mut record = call.into_vec();
-    let body_len = record.len() - 4;
-    let msg_len = u32::try_from(body_len)
-        .ok()
-        .filter(|&len| len <= 0x7FFF_FFFF)
-        .ok_or(())?
-        | 0x8000_0000;
-
     let words: [u32; 1 + CALL_HEADER_WORDS] = [
-        msg_len,
+        record_mark(record.len())?,
         xid,
         rpc_msg::msg_type::CALL.0 as u32,
         RPC_VERSION,
@@ -533,7 +539,10 @@ pub(crate) fn frame_call(
         rpc_msg::auth_flavor::AUTH_NONE.0 as u32, // verf.flavor
         0,                                        // verf.body length
     ];
-    for (slot, word) in record[..CallBuf::PREFIX_LEN].chunks_exact_mut(4).zip(words) {
+    let prefix = record
+        .first_chunk_mut::<{ CallBuf::PREFIX_LEN }>()
+        .ok_or(())?;
+    for (slot, word) in prefix.chunks_exact_mut(4).zip(words) {
         slot.copy_from_slice(&word.to_be_bytes());
     }
     Ok(record)
@@ -644,14 +653,14 @@ impl CallSlot {
     /// Wait for whoever removed this call's entry to finish it. That is the
     /// length of one decode, so spin rather than park.
     fn wait_done(&self) {
-        let mut spins = 0u32;
-        while !self.is_done() {
-            if spins < 64 {
-                std::hint::spin_loop();
-                spins += 1;
-            } else {
-                std::thread::yield_now();
+        for _ in 0..64 {
+            if self.is_done() {
+                return;
             }
+            std::hint::spin_loop();
+        }
+        while !self.is_done() {
+            std::thread::yield_now();
         }
     }
 }
@@ -800,7 +809,7 @@ impl ConnectionState {
         let mut wakers = Vec::new();
         for (_xid, pending) in self.pending_requests.drain() {
             match pending {
-                Pending::FireAndForget => faf_count += 1,
+                Pending::FireAndForget => faf_count = faf_count.saturating_add(1),
                 // SAFETY: draining the entry under the lock makes this its finisher.
                 Pending::Call(slot) => unsafe {
                     wakers.extend(slot.as_ref().take_waker());
@@ -981,10 +990,12 @@ impl ConnectionHandle {
         // SAFETY: `decode` lives in this future, so it outlives the call even
         // if the future is leaked rather than dropped.
         unsafe { self.call(progvers, proc, call, &mut decode).await }?;
-        Ok(RpcResponse::from_record(
-            reply.expect("a successful call ran its decoder"),
-            0,
-        ))
+        #[expect(
+            clippy::expect_used,
+            reason = "only a reply its decoder accepted completes a call with Ok"
+        )]
+        let reply = reply.expect("a successful call ran its decoder");
+        Ok(RpcResponse::from_record(reply, 0))
     }
 
     /// Send a call and run `decode` on the reader thread over the reply's
@@ -1029,7 +1040,7 @@ impl ConnectionHandle {
                 }
                 return Err(RpcError::SystemError);
             }
-            pending.wait().await
+            pending.wait(xid).await
         }
         .instrument(span)
         .await
@@ -1172,7 +1183,7 @@ impl<'a> PendingCall<'a> {
         // with nothing set to unpublish it.
         let waker = waker.clone();
         let slot = NonNull::from(self.slot);
-        let mut state = lock(&self.state);
+        let mut state = lock(self.state);
         let xid = state.register_call(slot)?;
         self.xid = Some(xid);
         // SAFETY: the entry was just inserted under this lock.
@@ -1182,8 +1193,9 @@ impl<'a> PendingCall<'a> {
         Ok(xid)
     }
 
-    pub(crate) async fn wait(&mut self) -> Result<(), RpcError> {
-        let xid = self.xid.expect("registered");
+    /// Wait for the outcome of the call [`register`](Self::register) gave
+    /// `xid`.
+    pub(crate) async fn wait(&mut self, xid: u32) -> Result<(), RpcError> {
         // The first poll is the one that registered the waker.
         let mut fresh = true;
         std::future::poll_fn(|cx| {
@@ -1193,7 +1205,7 @@ impl<'a> PendingCall<'a> {
             if std::mem::take(&mut fresh) {
                 return Poll::Pending;
             }
-            let state = lock(&self.state);
+            let state = lock(self.state);
             if state.pending_requests.contains_key(&xid) {
                 // SAFETY: our entry is in the map and the lock is held.
                 let waker = unsafe { &mut *self.slot.waker.get() };
@@ -1212,7 +1224,12 @@ impl<'a> PendingCall<'a> {
         self.pending_count.fetch_sub(1, Ordering::Relaxed);
         // SAFETY: `done` was observed, so the outcome is published and no
         // one else touches the slot.
-        match unsafe { (*self.slot.outcome.get()).take() }.expect("finished call has an outcome") {
+        let outcome = unsafe { (*self.slot.outcome.get()).take() };
+        #[expect(
+            clippy::expect_used,
+            reason = "whoever sets `done` stores the outcome first"
+        )]
+        match outcome.expect("finished call has an outcome") {
             Ok(result) => result,
             Err(panic) => std::panic::resume_unwind(panic),
         }
@@ -1269,13 +1286,17 @@ impl Drop for FireAndForgetGuard<'_> {
 /// that manage their own lifecycle, call [`into_handle`](Self::into_handle)
 /// to take the raw handle and disable automatic shutdown.
 pub struct ClientConnection {
-    handle: Option<Arc<ConnectionHandle>>,
+    handle: Arc<ConnectionHandle>,
+    /// Cleared once [`into_handle`](Self::into_handle) hands the connection
+    /// over.
+    shut_down_on_drop: bool,
 }
 
 impl ClientConnection {
     pub(crate) fn new(handle: Arc<ConnectionHandle>) -> Self {
         Self {
-            handle: Some(handle),
+            handle,
+            shut_down_on_drop: true,
         }
     }
 
@@ -1293,7 +1314,7 @@ impl ClientConnection {
     /// is used. To fully transfer ownership (disconnecting RAII shutdown),
     /// use [`into_handle`](Self::into_handle) instead.
     pub fn handle(&self) -> &Arc<ConnectionHandle> {
-        self.handle.as_ref().unwrap()
+        &self.handle
     }
 
     /// Consume this wrapper, returning the raw handle without triggering
@@ -1303,24 +1324,23 @@ impl ClientConnection {
     /// when done. Used by pool implementations that manage connection
     /// lifecycle explicitly.
     pub fn into_handle(mut self) -> Arc<ConnectionHandle> {
-        self.handle.take().unwrap()
+        self.shut_down_on_drop = false;
+        self.handle.clone()
     }
 
     /// Explicitly shut down the connection, awaiting task completion.
     ///
     /// Unlike `Drop`, which initiates shutdown without waiting, this method
     /// waits for the connection's background tasks to stop.
-    pub async fn shutdown(mut self) {
-        if let Some(handle) = self.handle.take() {
-            handle.poison().await;
-        }
+    pub async fn shutdown(self) {
+        self.handle.poison().await;
     }
 }
 
 impl Drop for ClientConnection {
     fn drop(&mut self) {
-        if let Some(handle) = &self.handle {
-            let _ = handle.begin_poison();
+        if self.shut_down_on_drop {
+            let _ = self.handle.begin_poison();
         }
     }
 }
@@ -1328,8 +1348,7 @@ impl Drop for ClientConnection {
 impl std::ops::Deref for ClientConnection {
     type Target = ConnectionHandle;
     fn deref(&self) -> &ConnectionHandle {
-        // Safe: Option is None only after into_handle()/shutdown() consume self
-        self.handle.as_ref().unwrap()
+        &self.handle
     }
 }
 
