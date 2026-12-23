@@ -88,10 +88,13 @@ fn format_file(file: &OsStr, check: bool) -> std::io::Result<Option<usize>> {
         if formatted == src {
             return Ok(None);
         }
-        let same = |(a, b): &(&str, &str)| a == b;
-        let line = src.lines().zip(formatted.lines()).take_while(same).count();
+        let mut formatted = formatted.lines();
+        let line = (1..)
+            .zip(src.lines())
+            .find(|&(_, line)| formatted.next() != Some(line))
+            .map(|(number, _)| number);
         // If every line is the same, the last lacks its newline.
-        return Ok(Some((line + 1).min(src.lines().count())));
+        return Ok(line.or_else(|| Some(src.lines().count())));
     }
     if stdin {
         std::io::stdout().write_all(formatted.as_bytes())?;

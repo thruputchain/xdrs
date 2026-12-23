@@ -54,6 +54,11 @@
 //! );
 //! ```
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "offsets and columns are bounded by the size of the text"
+)]
+
 /// The width of one level of indentation.
 const STEP: usize = 2;
 
@@ -90,9 +95,9 @@ struct Formatter {
     stmt: Option<usize>,
     /// What the next `{` of this statement encloses.
     braces: Kind,
-    /// Inside a `/* */` comment begun on an earlier line: how far that line
-    /// moved.
-    comment: Option<isize>,
+    /// Inside a `/* */` comment begun on an earlier line: the indentation of
+    /// that line, before and after formatting.
+    comment: Option<(usize, usize)>,
     /// The column of the `//` comment after the code on the line above,
     /// before and after formatting.
     trailing: Option<(usize, usize)>,
@@ -120,27 +125,28 @@ impl Formatter {
             return self.emit(0, line);
         }
         let line = line.trim_end();
-        let body = line.trim_start();
-        if body.is_empty() {
+        let Some(start) = line.find(|c: char| !c.is_whitespace()) else {
             // Not at the start of the file, and once for several.
             self.blank = !self.out.is_empty();
             return;
-        }
+        };
 
-        let old = column(0, &line[..line.len() - body.len()]);
+        let (margin, body) = line.split_at(start);
+        let old = column(0, margin);
         let scan = scan(body, self.comment.is_some());
         let first = scan.tokens.first().map(|&(_, token)| token);
         let indent = match (self.comment, trailing) {
-            (Some(moved), _) => old.saturating_add_signed(moved),
+            (Some((before, after)), _) => (old + after).saturating_sub(before),
             (None, Some((before, after))) if body.starts_with("//") && old == before => {
                 self.trailing = trailing;
                 after
             }
             (None, _) => self.indent(first),
         };
-        for (i, &(_, token)) in scan.tokens.iter().enumerate() {
-            let next = scan.tokens.get(i + 1);
-            self.token(token, next.map(|&(at, _)| column(indent, &body[..at])));
+        let mut tokens = scan.tokens.iter().peekable();
+        while let Some(&(_, token)) = tokens.next() {
+            let next = tokens.peek();
+            self.token(token, next.map(|&&(at, _)| column(indent, &body[..at])));
         }
         if let Some(at) = scan.trailing {
             let before = &body[..at];
@@ -150,7 +156,7 @@ impl Formatter {
             self.comment = None;
         }
         if scan.open {
-            self.comment = Some(indent as isize - old as isize);
+            self.comment = Some((old, indent));
         }
         self.emit(indent, body);
     }

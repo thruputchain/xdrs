@@ -45,6 +45,9 @@
 //!
 //! Each node takes the comments of particular tokens; see [`crate::ast`].
 
+use std::iter::Peekable;
+use std::vec::IntoIter;
+
 use crate::ast::{
     Arm, Const, DeclType, Declaration, EnumBody, EnumMember, Ident, Item, ItemKind, Member, Named,
     Number, Procedure, Program, StructBody, TypeSpec, UnionBody, Value, Version,
@@ -81,6 +84,10 @@ macro_rules! seq {
     };
 }
 
+/// How deep namespaces and inline types may nest, so that a file cannot
+/// overflow the stack.
+const MAX_DEPTH: usize = 32;
+
 /// Parsing stops at the first syntax error, which has been recorded.
 struct Stop;
 
@@ -88,20 +95,33 @@ type PResult<T> = Result<T, Stop>;
 
 pub(crate) struct Parser<'s, 'd> {
     src: &'s str,
-    tokens: Vec<Token>,
-    pos: usize,
+    /// The tokens not yet read.
+    tokens: Peekable<IntoIter<Token>>,
+    /// What follows the last token.
+    eof: Token,
+    /// The trailing comment of the token most recently read.
+    trailing: String,
     /// `%` lines read but not yet placed in the tree.
     literals: String,
+    /// How many more levels may nest here, of [`MAX_DEPTH`].
+    depth_left: usize,
     diags: &'d mut Vec<Diagnostic>,
 }
 
 impl<'s, 'd> Parser<'s, 'd> {
-    pub(crate) fn new(src: &'s str, tokens: Vec<Token>, diags: &'d mut Vec<Diagnostic>) -> Self {
+    pub(crate) fn new(
+        src: &'s str,
+        tokens: Vec<Token>,
+        eof: Token,
+        diags: &'d mut Vec<Diagnostic>,
+    ) -> Self {
         Self {
             src,
-            tokens,
-            pos: 0,
+            tokens: tokens.into_iter().peekable(),
+            eof,
+            trailing: String::new(),
             literals: String::new(),
+            depth_left: MAX_DEPTH,
             diags,
         }
     }
@@ -117,30 +137,22 @@ impl<'s, 'd> Parser<'s, 'd> {
 
     /// The next token, after setting aside any `%` lines.
     fn peek(&mut self) -> &Token {
-        while self.tokens[self.pos].kind == Tok::Literal {
-            let span = self.tokens[self.pos].span;
+        while let Some(token) = self.tokens.next_if(|token| token.kind == Tok::Literal) {
             // Drop the `%`.
-            self.literals.push_str(&self.src[span.start + 1..span.end]);
+            self.literals.push_str(&self.text(&token)[1..]);
             self.literals.push('\n');
-            self.pos += 1;
         }
-        &self.tokens[self.pos]
+        self.tokens.peek().unwrap_or(&self.eof)
     }
 
     fn peek_kind(&mut self) -> Tok {
         self.peek().kind
     }
 
-    /// The token most recently read.
-    fn prev(&self) -> &Token {
-        &self.tokens[self.pos - 1]
-    }
-
     fn bump(&mut self) -> Token {
         let token = self.peek().clone();
-        if token.kind != Tok::Eof {
-            self.pos += 1;
-        }
+        self.tokens.next();
+        self.trailing.clone_from(&token.trailing);
         token
     }
 
@@ -187,6 +199,21 @@ impl<'s, 'd> Parser<'s, 'd> {
 
     fn warn(&mut self, span: Span, message: impl Into<String>) {
         self.diags.push(Diagnostic::warning(span, message));
+    }
+
+    /// `x`, one level deeper than what it is in.
+    fn nested<T>(&mut self, x: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        let outer = self.depth_left;
+        let Some(left) = outer.checked_sub(1) else {
+            let span = self.peek().span;
+            let message = format!("nested more than {MAX_DEPTH} levels deep");
+            self.diags.push(Diagnostic::error(span, message));
+            return Err(Stop);
+        };
+        self.depth_left = left;
+        let inner = x(self)?;
+        self.depth_left = outer;
+        Ok(inner)
     }
 
     // ---- repetition -------------------------------------------------------
@@ -293,7 +320,7 @@ impl<'s, 'd> Parser<'s, 'd> {
 
     /// `namespace = "namespace" ID "{" item* "}"`
     fn namespace(&mut self) -> PResult<Item> {
-        seq!(self; kw: "namespace", name: ident, "{", body: items(Tok::literal("}")), close: "}");
+        seq!(self; kw: "namespace", name: ident, "{", body: nested(|p| p.items(Tok::literal("}"))), close: "}");
         Ok(Item {
             comment: kw.leading,
             kind: ItemKind::Namespace(Named { name, body }),
@@ -417,17 +444,18 @@ impl<'s, 'd> Parser<'s, 'd> {
     /// `enum_body = "{" enum_member ("," enum_member)* [","] "}"`
     fn enum_body(&mut self) -> PResult<EnumBody> {
         seq!(self; "{", first: enum_member);
-        let mut members = vec![first];
+        let mut last = first;
+        let mut members = Vec::new();
         while let Some(comma) = self.eat(",") {
             // A comment after the comma trails the member before it.
-            let prev = members.last_mut().expect("an enum has a member");
-            prev.comment = combine(&prev.comment, &comma.trailing);
+            last.comment = combine(&last.comment, &comma.trailing);
             if self.at("}") {
                 self.warn(comma.span, "RFC 4506 does not allow a trailing comma");
                 break;
             }
-            members.push(self.enum_member()?);
+            members.push(core::mem::replace(&mut last, self.enum_member()?));
         }
+        members.push(last);
         seq!(self; "}");
         Ok(EnumBody { members })
     }
@@ -437,7 +465,7 @@ impl<'s, 'd> Parser<'s, 'd> {
         let leading = self.peek().leading.clone();
         seq!(self; name: ident, "=", value: value);
         Ok(EnumMember {
-            comment: combine(&leading, &self.prev().trailing),
+            comment: combine(&leading, &self.trailing),
             name,
             value,
         })
@@ -580,11 +608,11 @@ impl<'s, 'd> Parser<'s, 'd> {
                 Ok(TypeSpec::Enum(body))
             }
             Tok::Struct => {
-                seq!(self; "struct", body: struct_body);
+                seq!(self; "struct", body: nested(Self::struct_body));
                 Ok(TypeSpec::Struct(body))
             }
             Tok::Union => {
-                seq!(self; "union", body: union_body);
+                seq!(self; "union", body: nested(Self::union_body));
                 Ok(TypeSpec::Union(Box::new(body)))
             }
             _ => self.scalar_type(),
@@ -709,7 +737,11 @@ pub(crate) fn parse_number(text: &str) -> Option<i128> {
         return (radix == 8).then_some(0);
     }
     let magnitude = i128::from_str_radix(&digits, radix).ok()?;
-    let value = if negative { -magnitude } else { magnitude };
+    let value = if negative {
+        magnitude.checked_neg()?
+    } else {
+        magnitude
+    };
     (i128::from(i64::MIN)..=i128::from(u64::MAX))
         .contains(&value)
         .then_some(value)

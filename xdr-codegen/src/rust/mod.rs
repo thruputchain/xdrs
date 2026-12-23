@@ -146,6 +146,10 @@ fn collect_untrusted(items: &[Item], untrusted: &mut HashSet<String>) {
     }
 }
 
+#[expect(
+    clippy::panic,
+    reason = "output that does not parse is a bug in this backend, not in the file"
+)]
 fn print(tokens: &TokenStream) -> String {
     let file: syn::File = match syn::parse2(tokens.clone()) {
         Ok(file) => file,
@@ -590,6 +594,10 @@ impl Gen<'_> {
 
     /// `2 * LEN`, the length of a fixed opaque's hex string, as a number if
     /// LEN is one.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "a parsed value fits 64 bits, so its double fits an `i128`"
+    )]
     fn hex_len(&mut self, len: &Value) -> TokenStream {
         match len {
             Value::Number(n) => {
@@ -706,6 +714,10 @@ impl Gen<'_> {
     }
 
     /// An enum, struct or union named `name`.
+    #[expect(
+        clippy::unreachable,
+        reason = "both callers match these three types first"
+    )]
     fn type_def(&mut self, name: &str, span: Span, ty: &TypeSpec, comment: &Comment) {
         match ty {
             TypeSpec::Enum(body) => self.enum_def(name, span, body, comment),

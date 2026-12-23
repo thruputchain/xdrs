@@ -60,13 +60,18 @@ impl Tok {
     /// # Panics
     ///
     /// If `text` is not exactly one keyword or punctuation character.
+    #[expect(
+        clippy::panic,
+        reason = "`text` is written in the parser's code, never taken from a file"
+    )]
     pub(crate) fn literal(text: &str) -> Tok {
-        match longest_match(&RULES_DFA, text, 0) {
-            Some((rule, len)) if len == text.len() => match RULES[rule].0 {
-                Rule::Punct => Tok::Punct(text.as_bytes()[0]),
-                Rule::Tok(kind) if !matches!(kind, Tok::Ident | Tok::Number | Tok::Literal) => kind,
-                _ => panic!("`{text}` is not a keyword or punctuation"),
-            },
+        match longest_match(text, 0) {
+            Some((Rule::Tok(kind), end))
+                if end == text.len()
+                    && !matches!(kind, Tok::Ident | Tok::Number | Tok::Literal) =>
+            {
+                kind
+            }
             _ => panic!("`{text}` is not a keyword or punctuation"),
         }
     }
@@ -128,8 +133,6 @@ enum Rule {
     Trailing,
     /// Report a reserved word.
     Reserved,
-    /// Emit a [`Tok::Punct`].
-    Punct,
     /// Emit a token.
     Tok(Tok),
 }
@@ -178,33 +181,36 @@ const RULES: &[(Rule, &str)] = &[
     (Rule::Reserved, "char|short|inline|sizeof"),
     (Rule::Tok(Tok::Ident), ID),
     (Rule::Tok(Tok::Number), NUM),
-    (Rule::Punct, r"[=;{}<>\[\]*,:()]"),
+    (Rule::Tok(Tok::Punct(b'=')), "="),
+    (Rule::Tok(Tok::Punct(b';')), ";"),
+    (Rule::Tok(Tok::Punct(b'{')), r"\{"),
+    (Rule::Tok(Tok::Punct(b'}')), r"\}"),
+    (Rule::Tok(Tok::Punct(b'<')), "<"),
+    (Rule::Tok(Tok::Punct(b'>')), ">"),
+    (Rule::Tok(Tok::Punct(b'[')), r"\["),
+    (Rule::Tok(Tok::Punct(b']')), r"\]"),
+    (Rule::Tok(Tok::Punct(b'*')), r"\*"),
+    (Rule::Tok(Tok::Punct(b',')), ","),
+    (Rule::Tok(Tok::Punct(b':')), ":"),
+    (Rule::Tok(Tok::Punct(b'(')), r"\("),
+    (Rule::Tok(Tok::Punct(b')')), r"\)"),
 ];
 
-/// Where no rule matches: the unexpected character and what follows it up
-/// to the next space, newline or `;`, which the lexer skips.
-const UNEXPECTED: &str = r"(?s:.)[^\n \t;]*";
-
-/// A DFA that recognizes `patterns`, keeping every pattern that matches in
-/// its match states, so that [`longest_match`] can choose among them.
-fn dfa(patterns: &[&str]) -> DFA<Vec<u32>> {
+/// All of [`RULES`] as one automaton, as flex builds it. Its match states
+/// keep every pattern that matches, so that [`longest_match`] can choose
+/// among them.
+#[expect(clippy::expect_used, reason = "the patterns are constants")]
+static RULES_DFA: LazyLock<DFA<Vec<u32>>> = LazyLock::new(|| {
+    let patterns: Vec<&str> = RULES.iter().map(|&(_, pattern)| pattern).collect();
     dense::Builder::new()
         .configure(
             dense::Config::new()
                 .match_kind(MatchKind::All)
                 .start_kind(StartKind::Anchored),
         )
-        .build_many(patterns)
+        .build_many(&patterns)
         .expect("lexer rules are valid")
-}
-
-/// All of [`RULES`] as one automaton, as flex builds it.
-static RULES_DFA: LazyLock<DFA<Vec<u32>>> = LazyLock::new(|| {
-    let patterns: Vec<&str> = RULES.iter().map(|&(_, pattern)| pattern).collect();
-    dfa(&patterns)
 });
-
-static UNEXPECTED_DFA: LazyLock<DFA<Vec<u32>>> = LazyLock::new(|| dfa(&[UNEXPECTED]));
 
 /// A token, with the comments attached to it.
 #[derive(Clone, Debug)]
@@ -219,10 +225,11 @@ pub(crate) struct Token {
     pub(crate) trailing: String,
 }
 
-/// The tokens of a file, ending with [`Tok::Eof`], and its header comment.
+/// The tokens of a file, the [`Tok::Eof`] after them, and its header comment.
 #[derive(Debug)]
 pub(crate) struct Lexed {
     pub(crate) tokens: Vec<Token>,
+    pub(crate) eof: Token,
     pub(crate) header: String,
 }
 
@@ -255,27 +262,36 @@ impl Lexer<'_, '_> {
     fn run(mut self) -> Lexed {
         let mut pos = 0;
         while pos < self.src.len() {
-            let Some((rule, len)) = longest_match(&RULES_DFA, self.src, pos) else {
-                let (_, len) =
-                    longest_match(&UNEXPECTED_DFA, self.src, pos).expect("matches any character");
-                let span = Span::new(pos, pos + len);
-                self.diags.push(Diagnostic::error(
-                    span,
-                    format!("unexpected `{}`", &self.src[pos..pos + len]),
-                ));
-                pos += len;
-                continue;
+            pos = if let Some((rule, end)) = longest_match(self.src, pos) {
+                self.apply(rule, Span::new(pos, end));
+                end
+            } else {
+                self.unexpected(pos)
             };
-            let span = Span::new(pos, pos + len);
-            self.apply(RULES[rule].0, span);
-            pos += len;
         }
         let end = self.src.len();
-        self.push(Tok::Eof, Span::new(end, end));
+        let eof = self.token(Tok::Eof, Span::new(end, end));
         Lexed {
             tokens: self.tokens,
+            eof,
             header: self.header,
         }
+    }
+
+    /// Reports the character at `pos`, where no rule matches, with what
+    /// follows it up to the next space, newline or `;`. Returns where that
+    /// ends.
+    fn unexpected(&mut self, pos: usize) -> usize {
+        let end = (pos..)
+            .zip(self.src[pos..].bytes())
+            .skip(1)
+            .find(|(_, b)| matches!(b, b'\n' | b' ' | b'\t' | b';'))
+            .map_or(self.src.len(), |(end, _)| end);
+        self.diags.push(Diagnostic::error(
+            Span::new(pos, end),
+            format!("unexpected `{}`", &self.src[pos..end]),
+        ));
+        end
     }
 
     /// Carries out the action of `rule`, which matched `span`.
@@ -287,7 +303,8 @@ impl Lexer<'_, '_> {
             Rule::Trailing => {
                 if let Some(prev) = self.tokens.last_mut() {
                     let col = self.lines.line_col(span.start).col;
-                    prev.trailing = format!("{}{text}\n", " ".repeat(col - 1));
+                    let indent: String = (1..col).map(|_| ' ').collect();
+                    prev.trailing = format!("{indent}{text}\n");
                 } else {
                     // With no token before it, the comment leads.
                     self.lead(&format!("{text}\n"), span);
@@ -297,8 +314,10 @@ impl Lexer<'_, '_> {
                 span,
                 format!("`{text}` is reserved and cannot be used"),
             )),
-            Rule::Punct => self.push(Tok::Punct(text.as_bytes()[0]), span),
-            Rule::Tok(kind) => self.push(kind, span),
+            Rule::Tok(kind) => {
+                let token = self.token(kind, span);
+                self.tokens.push(token);
+            }
         }
     }
 
@@ -313,18 +332,19 @@ impl Lexer<'_, '_> {
         self.leading_end_line = self.lines.line(span.end);
     }
 
-    fn push(&mut self, kind: Tok, span: Span) {
+    /// The token at `span`, which takes the leading comments.
+    fn token(&mut self, kind: Tok, span: Span) -> Token {
         self.take_header(span.start);
         if !self.leading.is_empty() && self.lines.line(span.start) > self.leading_end_line {
             // A blank line separates the comment from the token.
             self.leading.push('\n');
         }
-        self.tokens.push(Token {
+        Token {
             kind,
             span,
             leading: core::mem::take(&mut self.leading),
             trailing: String::new(),
-        });
+        }
     }
 
     /// Before the first token, comments that a blank line sets off from what
@@ -342,15 +362,20 @@ impl Lexer<'_, '_> {
     }
 }
 
-/// The longest non-empty match of `dfa` starting at `pos` in `src`, as the
-/// index of the pattern and the length. On a tie, the pattern with the
-/// lowest index wins.
-fn longest_match(dfa: &DFA<Vec<u32>>, src: &str, pos: usize) -> Option<(usize, usize)> {
-    let src = src.as_bytes();
+/// The rule with the longest non-empty match starting at `pos` in `src`, and
+/// where the match ends. On a tie, the earliest in [`RULES`] wins.
+#[expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "how `RULES_DFA` is built: it has anchored starts, and its patterns are `RULES`"
+)]
+fn longest_match(src: &str, pos: usize) -> Option<(Rule, usize)> {
+    let dfa = &*RULES_DFA;
     // The byte before `pos` decides whether `(?m:^)` matches.
     let start = start::Config::new()
         .anchored(Anchored::Yes)
-        .look_behind(pos.checked_sub(1).map(|i| src[i]));
+        .look_behind(src[..pos].bytes().next_back());
+    let src = src.as_bytes();
     let mut state = dfa
         .start_state(&start)
         .expect("the DFA has anchored starts");
@@ -374,7 +399,7 @@ fn longest_match(dfa: &DFA<Vec<u32>>, src: &str, pos: usize) -> Option<(usize, u
                 .map(|i| dfa.match_pattern(state, i).as_usize())
                 .min()
                 .expect("a match state has a pattern");
-            best = Some((pattern, end - pos));
+            best = Some((RULES[pattern].0, end));
         }
     }
     best

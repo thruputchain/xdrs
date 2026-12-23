@@ -439,6 +439,25 @@ fn syntax_errors() {
 }
 
 #[test]
+fn nesting_too_deep_is_an_error() {
+    let types = |depth| {
+        let (open, close) = ("struct { ".repeat(depth), "} b; ".repeat(depth));
+        format!("struct S {{\n{open}int a; {close}}};\n")
+    };
+    let namespaces = |depth| "namespace n {\n".repeat(depth) + &"}\n".repeat(depth);
+    parse(&types(32));
+    parse(&namespaces(32));
+    assert_eq!(
+        errors(&types(10_000)),
+        "t.x:2:296: error: nested more than 32 levels deep\n",
+    );
+    assert_eq!(
+        errors(&namespaces(10_000)),
+        "t.x:34:1: error: nested more than 32 levels deep\n",
+    );
+}
+
+#[test]
 fn lexical_errors_are_all_reported() {
     assert_eq!(
         errors("const A = 1;\nconst $B = 2;\nchar c;\n"),
