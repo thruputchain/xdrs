@@ -255,7 +255,7 @@ fn trait_max_variant_expr(
     fmt: Format,
     encoding: &TokenStream,
 ) -> Result<TokenStream> {
-    let is_default_arm = variant_is_default(v)?;
+    let is_default_arm = variant_is_default(v);
     let mod_path = fmt.const_writer_path();
     let trait_path = fmt.trait_path();
 
@@ -716,7 +716,7 @@ fn const_write_variant(
     fmt: Format,
     encoding: &TokenStream,
 ) -> Result<TokenStream> {
-    let is_default_arm = variant_is_default(v)?;
+    let is_default_arm = variant_is_default(v);
     let var_ident = &v.ident;
     let ty_ident = &input.ident;
     let var_bindings = const_var_bindings(&v.fields);
@@ -759,7 +759,7 @@ fn const_size_variant(
     fmt: Format,
     encoding: &TokenStream,
 ) -> Result<TokenStream> {
-    let is_default_arm = variant_is_default(v)?;
+    let is_default_arm = variant_is_default(v);
     let var_ident = &v.ident;
     let ty_ident = &input.ident;
     let var_bindings = const_var_bindings(&v.fields);

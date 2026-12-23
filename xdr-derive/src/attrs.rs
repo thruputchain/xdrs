@@ -96,9 +96,10 @@ impl ConstAttrs {
     }
 }
 
+/// The `#[xdr(...)]` attributes that `#[derive(XDR)]` reads.
 #[derive(Clone, Debug, FromField, FromDeriveInput, FromVariant)]
 #[darling(attributes(xdr))]
-pub(crate) struct TypeAttrs {
+pub(crate) struct XdrDeriveAttrs {
     // The name for the XDR item, if different from the rust name
     pub name: Option<String>,
 

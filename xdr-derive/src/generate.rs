@@ -210,7 +210,7 @@ fn write_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<TokenStr
         .iter()
         .enumerate()
         .map(|(i, v)| discriminant_arm(i, v, input))
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
 
     let payload_variants = item
         .variants
@@ -289,12 +289,8 @@ fn write_enum_fast(_input: &syn::DeriveInput, _item: &syn::DataEnum) -> Option<T
 }
 
 /// An arm mapping a variant to the `i32` it writes as its wire discriminant.
-fn discriminant_arm(
-    index: usize,
-    v: &syn::Variant,
-    input: &syn::DeriveInput,
-) -> Result<TokenStream> {
-    let is_default_arm = variant_is_default(v)?;
+fn discriminant_arm(index: usize, v: &syn::Variant, input: &syn::DeriveInput) -> TokenStream {
+    let is_default_arm = variant_is_default(v);
     let var_ident = &v.ident;
     let ty_ident = &input.ident;
     let var_bindings = var_bindings(&v.fields);
@@ -311,16 +307,16 @@ fn discriminant_arm(
         quote! { #variant_idx }
     };
 
-    Ok(quote! {
+    quote! {
         #ty_ident::#var_ident #var_bindings => #discriminant,
-    })
+    }
 }
 
 /// An arm writing a variant's fields, in declaration order.  The discriminant
 /// has already been written, so a default arm's first field — which holds it —
 /// is skipped here.
 fn payload_arm(v: &syn::Variant, input: &syn::DeriveInput, mode: Mode) -> Result<TokenStream> {
-    let is_default_arm = variant_is_default(v)?;
+    let is_default_arm = variant_is_default(v);
     let var_ident = &v.ident;
     let ty_ident = &input.ident;
     let var_bindings = var_bindings(&v.fields);
@@ -652,7 +648,7 @@ fn read_enum(
 ) -> Result<TokenStream> {
     check_enum_repr(input)?;
     check_variants(input, item)?;
-    let default_variant = find_default_variant(item)?;
+    let default_variant = find_default_variant(item);
     let discrim_ty = InputAttrs::from_derive_input(input)?.discriminant_type();
 
     let ty_ident = &input.ident;
@@ -693,13 +689,13 @@ fn read_enum(
 }
 
 fn read_variant(
-    index: usize,
+    index_u: usize,
     variant: &syn::Variant,
     input: &syn::DeriveInput,
     discrim_ty: &syn::Type,
 ) -> Result<TokenStream> {
-    let index = implicit_discriminant(index);
-    let is_default = variant_is_default(variant)?;
+    let index = implicit_discriminant(index_u);
+    let is_default = variant_is_default(variant);
     let var_match = if is_default {
         quote! { _ }
     } else if let Some((_, d)) = variant.discriminant.as_ref() {

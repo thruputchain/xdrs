@@ -1,6 +1,6 @@
 use crate::attrs::VariantAttrs;
 use darling::FromVariant;
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::TokenStream;
 use quote::quote;
 use syn::spanned::Spanned;
 use syn::{Error, Result};
@@ -128,48 +128,57 @@ pub(crate) fn variant_is_fieldless(v: &syn::Variant) -> bool {
 /// variant `Default(d, ..)` is encoded where `d` matches a concrete arm,
 /// the reader will decode it as that concrete variant — not as `Default`.
 /// Callers are responsible for avoiding this overlap.
-pub(crate) fn variant_is_default(v: &syn::Variant) -> Result<bool> {
-    Ok(VariantAttrs::from_variant(v)?.default_variant)
+#[expect(
+    clippy::expect_used,
+    reason = "every enum derive calls `check_variants` first, which returns this error"
+)]
+pub(crate) fn variant_is_default(v: &syn::Variant) -> bool {
+    let attrs = VariantAttrs::from_variant(v).expect("`check_variants` parsed these attributes");
+
+    attrs.default_variant
 }
 
-/// The discriminant of a variant that gives none, as an `i32` literal: its
-/// zero-based index.
-pub(crate) fn implicit_discriminant(index: usize) -> syn::LitInt {
-    syn::LitInt::new(&format!("{index}i32"), Span::call_site())
+/// The discriminant of a variant that gives none: its zero-based index.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "no enum has 2^31 variants"
+)]
+pub(crate) fn implicit_discriminant(index: usize) -> i32 {
+    index as i32
 }
 
 pub(crate) fn enum_is_fieldless(e: &syn::DataEnum) -> bool {
     e.variants.iter().all(variant_is_fieldless)
 }
 
-pub(crate) fn find_default_variant(item: &syn::DataEnum) -> Result<Option<&syn::Variant>> {
-    for v in &item.variants {
-        if variant_is_default(v)? {
-            return Ok(Some(v));
-        }
-    }
-    Ok(None)
+pub(crate) fn find_default_variant(item: &syn::DataEnum) -> Option<&syn::Variant> {
+    item.variants.iter().find(|v| variant_is_default(v))
 }
 
 pub(crate) fn check_variants(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<()> {
-    let mut default_variant = None;
-    let mut any_explicit = false;
-    let mut any_implicit = false;
-    let mut last_is_default = false;
-    for v in &item.variants {
-        last_is_default = variant_is_default(v)?;
-        // A default variant's own discriminant is only its in-memory tag, so
-        // it does not count toward the implicit/explicit rule.
-        if last_is_default && default_variant.is_none() {
-            default_variant = Some(v);
-        } else if v.discriminant.is_some() && !last_is_default {
-            any_explicit = true;
-        } else {
-            any_implicit = true;
-        }
+    let variants = &item.variants;
+    for v in variants {
+        VariantAttrs::from_variant(v)?;
     }
 
-    if any_explicit && any_implicit {
+    let default_variant = item.variants.iter().find(|v| variant_is_default(v));
+
+    let n_variants = variants.iter().count();
+    // A default variant's own discriminant is only its in-memory tag, so it
+    // does not count toward the implicit/explicit rule.
+    let n_explicit = variants
+        .iter()
+        .filter(|v| v.discriminant.is_some() && !variant_is_default(v))
+        .count();
+    let n_default = if default_variant.is_some() { 1 } else { 0 };
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "explicit and default variants are disjoint subsets of the variants"
+    )]
+    let n_implicit = n_variants - n_explicit - n_default;
+
+    if n_explicit > 0 && n_implicit > 0 {
         err(
             input,
             "derive XDR: enum discriminants must be all implicit or \
@@ -181,7 +190,7 @@ pub(crate) fn check_variants(input: &syn::DeriveInput, item: &syn::DataEnum) -> 
         // RFC 4506 requires the default arm of a union to be trailing.
         // A non-trailing Default would generate a wildcard match arm that
         // shadows later concrete variants.
-        if !last_is_default {
+        if !variants.iter().next_back().is_some_and(variant_is_default) {
             err(
                 &dv.ident,
                 "derive XDR: Default variant must be the last variant \

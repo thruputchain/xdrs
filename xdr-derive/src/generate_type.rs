@@ -1,4 +1,4 @@
-use crate::attrs::{CrateAttr, TypeAttrs as Attrs};
+use crate::attrs::{CrateAttr, XdrDeriveAttrs as Attrs};
 use crate::util::{
     check_enum_repr, check_variants, enum_is_fieldless, err, find_default_variant,
     implicit_discriminant, option_tok, variant_is_default,
@@ -302,7 +302,7 @@ fn union_typedef(
         }
     };
     let case_specs = quote! { __xdrs::vec![#(#specs),*] };
-    let default_variant = find_default_variant(item)?;
+    let default_variant = find_default_variant(item);
     let default_decl = match default_variant {
         Some(v) => option_tok(Some(default_variant_payload_decl(v)?)),
         None => option_tok(None),
@@ -320,7 +320,7 @@ fn union_typedef(
 }
 
 fn variant_case_spec(variant: &syn::Variant) -> Result<Option<TokenStream>> {
-    if variant_is_default(variant)? {
+    if variant_is_default(variant) {
         return Ok(None);
     }
 
@@ -342,7 +342,7 @@ fn switch_case_spec(
     variant: &syn::Variant,
     switch_ty: &syn::Type,
 ) -> Result<Option<TokenStream>> {
-    if variant_is_default(variant)? {
+    if variant_is_default(variant) {
         return Ok(None);
     }
 
@@ -490,7 +490,7 @@ fn declare_struct_field(i: usize, field: &syn::Field) -> Result<TokenStream> {
 
 // Generate a variant declaration for an XDR enumeration
 fn declare_enum_variant(index: usize, variant: &syn::Variant) -> Result<TokenStream> {
-    if variant_is_default(variant)? {
+    if variant_is_default(variant) {
         return Ok(quote! {});
     }
 
