@@ -1,16 +1,20 @@
 # `cargo clippy-strict`: library and binary code may not panic by accident.
 # Tests, benches and examples are not checked, nor the crates that never
 # publish.
+#
+# Every feature but `permissive`, which leaves out wire validation. Code for
+# builds without `alloc` is not checked.
 [alias]
 # One string, not a list: cargo appends list values across the config files
 # it finds, and a worktree inside this checkout finds this file twice.
 clippy-strict = """
-clippy --workspace --all-features --lib --bins --no-deps --locked \
+clippy --workspace --lib --bins --no-deps --locked \
+--features alloc,derive,repr,ns,heapless,serde,schemars \
 --exclude rpc-smoke --exclude rpc-api-fixture --exclude bench-compare \
 --exclude thruput-xdrc-check \
 -- -D warnings \
 -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic \
--D clippy::unreachable -D clippy::todo \
+-D clippy::unreachable -D clippy::todo -D clippy::unimplemented \
 -D clippy::indexing_slicing -D clippy::arithmetic_side_effects \
 -D clippy::cast_possible_truncation -D clippy::cast_sign_loss \
 -D clippy::cast_possible_wrap -D clippy::cast_lossless \

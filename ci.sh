@@ -58,7 +58,7 @@ cargo test --locked --doc --features "alloc,derive,repr,ns"
 
 cargo clippy --locked --workspace --all-features --all-targets
 
-# library and binary code may not panic by accident (.cargo/config.toml)
+# strict lints (.cargo/config.toml)
 cargo clippy-strict
 
 # RPC crates (rpc/) deny clippy warnings outright
