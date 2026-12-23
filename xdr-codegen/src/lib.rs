@@ -70,9 +70,9 @@ pub struct ParseOptions {
 }
 
 impl Default for ParseOptions {
-    /// 128 levels.
+    /// 64 levels.
     fn default() -> Self {
-        Self { max_depth: 128 }
+        Self { max_depth: 64 }
     }
 }
 
