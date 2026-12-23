@@ -133,11 +133,8 @@ where
                     if len > VecM::<T, MAX>::MAX_LEN {
                         return Err(<A::Error as DeError>::invalid_length(len, &self));
                     }
-                    let cap = len.min(
-                        crate::MAX_PREALLOC_BYTES
-                            .checked_div(core::mem::size_of::<T>())
-                            .unwrap_or(crate::MAX_PREALLOC_BYTES),
-                    );
+                    #[expect(clippy::arithmetic_side_effects, reason = "the divisor is at least 1")]
+                    let cap = len.min(crate::MAX_PREALLOC_BYTES / core::mem::size_of::<T>().max(1));
                     buf.reserve(cap);
                 }
 
