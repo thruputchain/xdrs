@@ -128,35 +128,29 @@ enum FastHeader {
 }
 
 /// Recognize the common fixed-layout headers by their words; anything else
-/// returns `None` for [`parse_header`] to decode. The payload starts at the
-/// returned offset.
+/// returns `None` for [`parse_header`] to decode. The payload is returned
+/// beside the header.
 #[inline]
-fn fast_header(record: &[u8]) -> Option<(FastHeader, usize)> {
-    const CALL_WORDS: usize = 10;
-    const REPLY_WORDS: usize = 6;
-    let words = |n: usize| -> Option<[u32; CALL_WORDS]> {
-        let bytes = record.get(..4 * n)?;
-        let mut words = [0u32; CALL_WORDS];
-        for (word, chunk) in words.iter_mut().zip(bytes.chunks_exact(4)) {
-            *word = u32::from_be_bytes(chunk.try_into().unwrap());
-        }
-        Some(words)
-    };
+fn fast_header(record: &[u8]) -> Option<(FastHeader, &[u8])> {
+    let ([_, msg_type], _) = split_words(record)?;
     let none = rpc_msg::auth_flavor::AUTH_NONE.0 as u32;
-    match u32::from_be_bytes(record.get(4..8)?.try_into().unwrap()) {
+    match msg_type {
         t if t == rpc_msg::msg_type::CALL.0 as u32 => {
-            let [
-                xid,
-                _,
-                rpcvers,
-                prog,
-                vers,
-                proc,
-                cred,
-                cred_len,
-                verf,
-                verf_len,
-            ] = words(CALL_WORDS)?;
+            let (
+                [
+                    xid,
+                    _,
+                    rpcvers,
+                    prog,
+                    vers,
+                    proc,
+                    cred,
+                    cred_len,
+                    verf,
+                    verf_len,
+                ],
+                payload,
+            ) = split_words(record)?;
             (cred == none && cred_len == 0 && verf == none && verf_len == 0).then_some((
                 FastHeader::Call(CallHeader {
                     xid,
@@ -165,31 +159,40 @@ fn fast_header(record: &[u8]) -> Option<(FastHeader, usize)> {
                     vers,
                     proc,
                 }),
-                4 * CALL_WORDS,
+                payload,
             ))
         }
         t if t == rpc_msg::msg_type::REPLY.0 as u32 => {
-            let [xid, _, stat, verf, verf_len, accept, ..] = words(REPLY_WORDS)?;
+            let ([xid, _, stat, verf, verf_len, accept], payload) = split_words(record)?;
             (stat == rpc_msg::reply_stat::MSG_ACCEPTED.0 as u32
                 && verf == none
                 && verf_len == 0
                 && accept == rpc_msg::accept_stat::SUCCESS.0 as u32)
-                .then_some((FastHeader::Success { xid }, 4 * REPLY_WORDS))
+                .then_some((FastHeader::Success { xid }, payload))
         }
         _ => None,
     }
 }
 
-/// Decode the RPC header at the front of `record`. The payload starts at the
-/// returned offset.
+/// The first `N` big-endian words of `record` and the bytes after them.
 #[inline]
-fn parse_header(record: &[u8]) -> Result<(rpc_msg::rpc_msg, usize), ReadTaskError> {
+fn split_words<const N: usize>(record: &[u8]) -> Option<([u32; N], &[u8])> {
+    let (words, _) = record.as_chunks();
+    let words = words.first_chunk()?.map(u32::from_be_bytes);
+    let (_, payload) = record.split_at(size_of_val(&words));
+    Some((words, payload))
+}
+
+/// Decode the RPC header at the front of `record`, returning the payload
+/// after it.
+#[inline]
+fn parse_header(record: &[u8]) -> Result<(rpc_msg::rpc_msg, &[u8]), ReadTaskError> {
     let mut reader = xdrs::txs::buf_reader::BufReader::new(record);
     let msg: rpc_msg::rpc_msg = xdrs::read_xdr(&mut reader).map_err(|e| {
         tracing::error!(error = %e, "failed to parse XDR record");
         ReadTaskError::Shutdown
     })?;
-    Ok((msg, reader.position()))
+    Ok((msg, reader.remaining_slice()))
 }
 
 async fn run_client_read_task(
@@ -412,6 +415,10 @@ pub(crate) mod dispatch {
         with_peer(sender, serve_inner(service_map, client_cbs, read_half)).await
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`since_yield` stops at YIELD_EVERY, and the u64s would take centuries to fill"
+    )]
     async fn serve_inner(
         service_map: &Arc<ServiceMap>,
         client_cbs: &Arc<ConnectionHandle>,
@@ -452,16 +459,16 @@ pub(crate) mod dispatch {
                 Err(e) => break Err(ReadTaskError::ReadError(e)),
             };
 
-            let (call, payload_offset) = match fast_header(record) {
-                Some((FastHeader::Success { xid }, offset)) => {
-                    route_success(client_cbs, xid, &record[offset..]);
+            let (call, payload) = match fast_header(record) {
+                Some((FastHeader::Success { xid }, payload)) => {
+                    route_success(client_cbs, xid, payload);
                     continue;
                 }
-                Some((FastHeader::Call(call), offset)) => (call, offset),
+                Some((FastHeader::Call(call), payload)) => (call, payload),
                 None => match parse_header(record) {
-                    Ok((msg, offset)) => match msg.body {
+                    Ok((msg, payload)) => match msg.body {
                         rpc_msg::rpc_msg_body::REPLY { rbody } => {
-                            route_reply(client_cbs, msg.xid, rbody, &record[offset..]);
+                            route_reply(client_cbs, msg.xid, rbody, payload);
                             continue;
                         }
                         rpc_msg::rpc_msg_body::CALL { cbody } => (
@@ -472,7 +479,7 @@ pub(crate) mod dispatch {
                                 vers: cbody.vers,
                                 proc: cbody.proc,
                             },
-                            offset,
+                            payload,
                         ),
                     },
                     Err(e) => break Err(e),
@@ -514,7 +521,7 @@ pub(crate) mod dispatch {
             // read buffer if it suspends.
             let mut handler = handler_future(
                 service_map,
-                copy_record(&record[payload_offset..]),
+                copy_record(payload),
                 xid,
                 vers,
                 call.rpcvers,
@@ -688,8 +695,8 @@ mod tests {
     fn fast_header_agrees_with_the_decoder_or_defers_to_it() {
         // AUTH_NONE CALL.
         let call = test_call_record(7, 3, b"args");
-        let (decoded, offset) = parse_header(&call[4..]).unwrap();
-        let Some((FastHeader::Call(fast), fast_offset)) = fast_header(&call[4..]) else {
+        let (decoded, payload) = parse_header(&call[4..]).unwrap();
+        let Some((FastHeader::Call(fast), fast_payload)) = fast_header(&call[4..]) else {
             panic!("AUTH_NONE call should take the fast path");
         };
         let rpc_msg::rpc_msg_body::CALL { cbody } = decoded.body else {
@@ -702,7 +709,7 @@ mod tests {
                 fast.prog,
                 fast.vers,
                 fast.proc,
-                fast_offset
+                fast_payload
             ),
             (
                 decoded.xid,
@@ -710,19 +717,19 @@ mod tests {
                 cbody.prog,
                 cbody.vers,
                 cbody.proc,
-                offset
+                payload
             )
         );
-        assert_eq!(&call[4 + fast_offset..], b"args");
+        assert_eq!(fast_payload, b"args");
 
         // Accepted SUCCESS REPLY.
         let reply = prepare_success_response(Vec::new(), 9, b"results").unwrap();
-        let (decoded, offset) = parse_header(&reply[4..]).unwrap();
-        let Some((FastHeader::Success { xid }, fast_offset)) = fast_header(&reply[4..]) else {
+        let (decoded, payload) = parse_header(&reply[4..]).unwrap();
+        let Some((FastHeader::Success { xid }, fast_payload)) = fast_header(&reply[4..]) else {
             panic!("SUCCESS reply should take the fast path");
         };
-        assert_eq!((xid, fast_offset), (decoded.xid, offset));
-        assert_eq!(&reply[4 + fast_offset..], b"results");
+        assert_eq!((xid, fast_payload), (decoded.xid, payload));
+        assert_eq!(fast_payload, b"results");
 
         // Error replies and non-AUTH_NONE credentials take the decoder.
         let error = crate::rpc_error::to_error_record(&crate::RpcError::InvalidProcedure, 5);

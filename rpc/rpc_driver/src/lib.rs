@@ -218,6 +218,8 @@ mod rpc_msg;
 
 mod rpc_error;
 
+mod sync;
+
 // The stable API boundary — sender/handler traits and shared response/error
 // types — lives in the independently-versioned `thruput_rpc_api` crate so that
 // implementation-only driver releases do not force generated protocol

@@ -3,6 +3,7 @@
 use std::cell::UnsafeCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::panic::AssertUnwindSafe;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -11,7 +12,7 @@ use tracing::Instrument;
 
 use async_trait::async_trait;
 
-use crate::{ProgVers, RpcError, rpc_msg, tcp_connection::WriteHalf};
+use crate::{ProgVers, RpcError, rpc_msg, sync::lock, tcp_connection::WriteHalf};
 
 const MAX_BATCH: usize = 64;
 
@@ -40,6 +41,10 @@ struct BufferCache {
     bytes: usize,
 }
 
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "each sum is of the capacities of live buffers, and `bytes` stays within MAX_POOLED_BYTES"
+)]
 impl BufferCache {
     fn take(&mut self) -> Vec<u8> {
         let buffer = self.buffers.pop().unwrap_or_default();
@@ -171,8 +176,12 @@ pub(crate) struct Writer {
 }
 
 impl std::fmt::Debug for Writer {
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "counts of records in memory"
+    )]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let state = self.state.lock().unwrap();
+        let state = lock(&self.state);
         f.debug_struct("Writer")
             .field("queued", &(state.queue.len() + state.batch.len()))
             .field("queued_bytes", &state.queued_bytes)
@@ -219,12 +228,20 @@ impl Writer {
     /// already accepted work and rejection responses can exceed the threshold.
     pub(crate) fn accepts_inbound_call(&self) -> bool {
         self.output_admission_threshold_bytes == usize::MAX
-            || self.state.lock().unwrap().buffered_bytes < self.output_admission_threshold_bytes
+            || lock(&self.state).buffered_bytes < self.output_admission_threshold_bytes
     }
 
     /// Append in wire order and claim the drainer under the same lock.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "both counts sum the sizes of buffers in memory"
+    )]
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the lock is last used right before it is released"
+    )]
     fn enqueue(&self, msg: Vec<u8>, call: bool) -> io::Result<bool> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock(&self.state);
         if state.closed {
             return Err(closed_error());
         }
@@ -256,7 +273,7 @@ impl Writer {
     }
 
     pub(crate) fn reader_active(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock(&self.state);
         state.reader_active = true;
         state.reader_waiting = false;
     }
@@ -266,7 +283,7 @@ impl Writer {
     /// from getting stranded after this flush.
     pub(crate) fn reader_waiting(self: &Arc<Self>) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock(&self.state);
             state.reader_active = false;
             state.reader_waiting = true;
         }
@@ -277,7 +294,7 @@ impl Writer {
     /// socket; that pass will find the new records itself.
     fn kick(self: &Arc<Self>) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock(&self.state);
             if state.closed || state.draining || state.queue.is_empty() {
                 return;
             }
@@ -310,11 +327,20 @@ impl Writer {
 
     /// Write until the queue is empty or the socket is full. The caller must
     /// own the socket (`draining` is set); on `Done` this releases it.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`off` stays below the front record's length, and `buffered_bytes` \
+                  counts every record until it is retired"
+    )]
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the lock is last used right before it is released"
+    )]
     fn drain_pass(&self) -> Drain {
         // Take the active batch and recycling storage together. This task
         // owns them until it either parks or releases the drainer.
         let (mut batch, mut off, mut spent) = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock(&self.state);
             if state.closed {
                 return Drain::Closed;
             }
@@ -334,29 +360,29 @@ impl Writer {
         loop {
             while !batch.is_empty() {
                 let mut slices = [io::IoSlice::new(&[]); MAX_BATCH];
-                let mut n = 0;
                 for (slot, record) in slices.iter_mut().zip(&batch) {
-                    let skip = if n == 0 { off } else { 0 };
-                    *slot = io::IoSlice::new(&record[skip..]);
-                    n += 1;
+                    *slot = io::IoSlice::new(record);
                 }
+                slices[0].advance(off);
+                let (slices, _) = slices.split_at(batch.len().min(MAX_BATCH));
                 #[cfg(test)]
                 {
                     self.write_calls.fetch_add(1, Ordering::Relaxed);
-                    self.largest_writev.fetch_max(n, Ordering::Relaxed);
+                    self.largest_writev
+                        .fetch_max(slices.len(), Ordering::Relaxed);
                 }
-                let result = match self.sock.try_write_vectored(&slices[..n]) {
+                let result = match self.sock.try_write_vectored(slices) {
                     Ok(0) => Err(io::Error::new(io::ErrorKind::WriteZero, "write returned 0")),
                     Ok(mut written) => {
-                        while written > 0 {
-                            let remaining = batch[0].len() - off;
+                        while let Some(front) = batch.front() {
+                            let remaining = front.len() - off;
                             if written < remaining {
                                 off += written;
                                 break;
                             }
                             written -= remaining;
                             off = 0;
-                            spent.push(batch.pop_front().unwrap());
+                            spent.extend(batch.pop_front());
                         }
                         Ok(())
                     }
@@ -368,7 +394,7 @@ impl Writer {
                         self.fail(&e);
                         return Drain::Closed;
                     }
-                    let mut state = self.state.lock().unwrap();
+                    let mut state = lock(&self.state);
                     if state.closed {
                         return Drain::Closed;
                     }
@@ -383,7 +409,7 @@ impl Writer {
             // Hand the empty queue allocation back and claim new work in
             // one critical section. Producers cannot lose a flush between
             // our empty check and releasing drainer ownership.
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock(&self.state);
             if state.closed {
                 return Drain::Closed;
             }
@@ -416,7 +442,7 @@ impl Writer {
     /// Waking the reader also cancels suspended handlers and pending calls.
     pub(crate) fn close(&self) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock(&self.state);
             if state.closed {
                 return;
             }
@@ -434,7 +460,7 @@ impl Writer {
     /// queue deterministically.
     #[cfg(test)]
     pub(crate) fn stall_for_test(&self) {
-        self.state.lock().unwrap().draining = true;
+        lock(&self.state).draining = true;
     }
 
     #[cfg(test)]
@@ -447,7 +473,7 @@ impl Writer {
     /// Records queued and not yet handed to the socket.
     #[cfg(test)]
     pub(crate) fn queued_for_test(&self) -> usize {
-        let state = self.state.lock().unwrap();
+        let state = lock(&self.state);
         state.queue.len() + state.batch.len()
     }
 }
@@ -466,6 +492,11 @@ fn closed_error() -> io::Error {
 ///
 /// Used by both the client call path and the server response path.
 #[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "the record starts with its 4-byte mark, and a slice is at most isize::MAX bytes"
+)]
 pub(crate) fn frame_rpc_record(
     buf: Vec<u8>,
     header: &rpc_msg::rpc_msg,
@@ -503,6 +534,11 @@ pub(crate) fn frame_rpc_record(
 /// copied nor moved. Fails only when the record would exceed the 31-bit
 /// record-mark length.
 #[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "a CallBuf holds at least PREFIX_LEN bytes"
+)]
 pub(crate) fn frame_call(
     call: CallBuf,
     xid: u32,
@@ -644,14 +680,14 @@ impl CallSlot {
     /// Wait for whoever removed this call's entry to finish it. That is the
     /// length of one decode, so spin rather than park.
     fn wait_done(&self) {
-        let mut spins = 0u32;
-        while !self.is_done() {
-            if spins < 64 {
-                std::hint::spin_loop();
-                spins += 1;
-            } else {
-                std::thread::yield_now();
+        for _ in 0..64 {
+            if self.is_done() {
+                return;
             }
+            std::hint::spin_loop();
+        }
+        while !self.is_done() {
+            std::thread::yield_now();
         }
     }
 }
@@ -688,16 +724,14 @@ pub(crate) fn deliver_reply(
     xid: u32,
     reply: Result<&[u8], RpcError>,
 ) -> Option<bool> {
-    let mut state = state.lock().unwrap();
+    let mut state = lock(state);
     match state.pending_requests.remove(&xid) {
         Some(Pending::Call(slot)) => {
             // SAFETY: removing the entry under the lock makes this its finisher.
             let waker = unsafe { slot.as_ref().take_waker() };
             drop(state);
             unsafe { finish_call(slot, reply) };
-            if let Some(waker) = waker {
-                waker.wake();
-            }
+            wake_all(waker);
             Some(false)
         }
         Some(Pending::FireAndForget) => Some(true),
@@ -792,11 +826,15 @@ impl ConnectionState {
         }
     }
 
-    pub(crate) fn poison(&mut self) -> usize {
+    /// Fail every pending call. Pass what this returns to [`wake_all`] once
+    /// the lock is released, or their callers stay parked.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`faf_count` counts entries of a map"
+    )]
+    fn poison(&mut self) -> (usize, Vec<Waker>) {
         self.poisoned = true;
         let mut faf_count = 0usize;
-        // Finish every call before waking any, so a panicking waker cannot
-        // leave a later caller waiting for `done` forever.
         let mut wakers = Vec::new();
         for (_xid, pending) in self.pending_requests.drain() {
             match pending {
@@ -808,14 +846,41 @@ impl ConnectionState {
                 },
             }
         }
-        wakers.into_iter().for_each(Waker::wake);
-        faf_count
+        (faf_count, wakers)
     }
 }
 
 impl Drop for ConnectionState {
     fn drop(&mut self) {
-        self.poison();
+        let (_, wakers) = self.poison();
+        wake_all(wakers);
+    }
+}
+
+/// Poison the pending map `state`, failing and waking every call on it.
+/// Returns the number of fire-and-forget calls it held.
+pub(crate) fn poison_calls(state: &StdMutex<ConnectionState>) -> usize {
+    let (faf_count, wakers) = lock(state).poison();
+    wake_all(wakers);
+    faf_count
+}
+
+/// Wake every caller, even when one's waker panics.
+fn wake_all(wakers: impl IntoIterator<Item = Waker>) {
+    for waker in wakers {
+        if let Err(panic) = std::panic::catch_unwind(AssertUnwindSafe(|| waker.wake())) {
+            tracing::error!("a caller's waker panicked");
+            discard_panic(panic);
+        }
+    }
+}
+
+/// Drop a caught panic payload without letting its own destructor unwind;
+/// a payload that panics on drop is leaked instead.
+pub(crate) fn discard_panic(panic: Box<dyn std::any::Any + Send>) {
+    if let Err(drop_panic) = std::panic::catch_unwind(AssertUnwindSafe(|| drop(panic))) {
+        tracing::error!("panic payload destructor panicked");
+        Box::leak(drop_panic);
     }
 }
 
@@ -888,14 +953,14 @@ impl ConnectionHandle {
     }
 
     pub(crate) fn attach_client_read_runner(&self, runner: crate::tasks::ClientReadRunner) {
-        *self.client_read_runner.lock().unwrap() = Some(runner);
+        *lock(&self.client_read_runner) = Some(runner);
     }
 
     pub(crate) fn begin_poison(&self) -> ConnectionShutdown {
         self.poisoned.store(true, Ordering::Relaxed);
         // Fail all pending requests. Wakes callers parked in poll_fn,
         // which will see the entry removed and return Err(SystemError).
-        let faf_count = self.connection_state.lock().unwrap().poison();
+        let faf_count = poison_calls(&self.connection_state);
         if faf_count > 0 {
             let _ = self
                 .pending_count
@@ -906,7 +971,7 @@ impl ConnectionHandle {
 
         self.writer.close();
         let mut shutdown = ConnectionShutdown {
-            client_read_runner: self.client_read_runner.lock().unwrap().take(),
+            client_read_runner: lock(&self.client_read_runner).take(),
         };
         shutdown.start();
         shutdown
@@ -981,10 +1046,12 @@ impl ConnectionHandle {
         // SAFETY: `decode` lives in this future, so it outlives the call even
         // if the future is leaked rather than dropped.
         unsafe { self.call(progvers, proc, call, &mut decode).await }?;
-        Ok(RpcResponse::from_record(
-            reply.expect("a successful call ran its decoder"),
-            0,
-        ))
+        #[expect(
+            clippy::expect_used,
+            reason = "only a reply its decoder accepted completes a call with Ok"
+        )]
+        let reply = reply.expect("a successful call ran its decoder");
+        Ok(RpcResponse::from_record(reply, 0))
     }
 
     /// Send a call and run `decode` on the reader thread over the reply's
@@ -1058,11 +1125,7 @@ impl ConnectionHandle {
         proc: u32,
         call: CallBuf,
     ) -> Result<(), RpcError> {
-        let xid = self
-            .connection_state
-            .lock()
-            .unwrap()
-            .register_fire_and_forget()?;
+        let xid = lock(&self.connection_state).register_fire_and_forget()?;
         self.pending_count.fetch_add(1, Ordering::Relaxed);
 
         let span = tracing::debug_span!(
@@ -1176,7 +1239,7 @@ impl<'a> PendingCall<'a> {
         // with nothing set to unpublish it.
         let waker = waker.clone();
         let slot = NonNull::from(self.slot);
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock(self.state);
         let xid = state.register_call(slot)?;
         self.xid = Some(xid);
         // SAFETY: the entry was just inserted under this lock.
@@ -1186,6 +1249,10 @@ impl<'a> PendingCall<'a> {
         Ok(xid)
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "callers register first, and whoever sets `done` stores the outcome before it"
+    )]
     pub(crate) async fn wait(&mut self) -> Result<(), RpcError> {
         let xid = self.xid.expect("registered");
         // The first poll is the one that registered the waker.
@@ -1197,7 +1264,7 @@ impl<'a> PendingCall<'a> {
             if std::mem::take(&mut fresh) {
                 return Poll::Pending;
             }
-            let state = self.state.lock().unwrap();
+            let state = lock(self.state);
             if state.pending_requests.contains_key(&xid) {
                 // SAFETY: our entry is in the map and the lock is held.
                 let waker = unsafe { &mut *self.slot.waker.get() };
@@ -1230,12 +1297,7 @@ impl Drop for PendingCall<'_> {
         if self.slot.is_done() {
             return;
         }
-        let removed = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .pending_requests
-            .remove(&xid);
+        let removed = lock(self.state).pending_requests.remove(&xid);
         if removed.is_none() {
             // Someone claimed it and may be running the decoder, which
             // borrows memory this drop is about to free.
@@ -1263,12 +1325,7 @@ impl Drop for FireAndForgetGuard<'_> {
             // Only decrement pending_count if we actually removed the entry.
             // poison() may have already drained it — without this check, both
             // paths would decrement, wrapping pending_count to usize::MAX.
-            let removed = self
-                .state
-                .lock()
-                .unwrap()
-                .pending_requests
-                .remove(&self.xid);
+            let removed = lock(self.state).pending_requests.remove(&self.xid);
             if removed.is_some() {
                 self.pending_count.fetch_sub(1, Ordering::Relaxed);
             }
@@ -1283,13 +1340,17 @@ impl Drop for FireAndForgetGuard<'_> {
 /// that manage their own lifecycle, call [`into_handle`](Self::into_handle)
 /// to take the raw handle and disable automatic shutdown.
 pub struct ClientConnection {
-    handle: Option<Arc<ConnectionHandle>>,
+    handle: Arc<ConnectionHandle>,
+    /// Cleared once [`into_handle`](Self::into_handle) hands the connection
+    /// over.
+    shut_down_on_drop: bool,
 }
 
 impl ClientConnection {
     pub(crate) fn new(handle: Arc<ConnectionHandle>) -> Self {
         Self {
-            handle: Some(handle),
+            handle,
+            shut_down_on_drop: true,
         }
     }
 
@@ -1307,7 +1368,7 @@ impl ClientConnection {
     /// is used. To fully transfer ownership (disconnecting RAII shutdown),
     /// use [`into_handle`](Self::into_handle) instead.
     pub fn handle(&self) -> &Arc<ConnectionHandle> {
-        self.handle.as_ref().unwrap()
+        &self.handle
     }
 
     /// Consume this wrapper, returning the raw handle without triggering
@@ -1317,24 +1378,23 @@ impl ClientConnection {
     /// when done. Used by pool implementations that manage connection
     /// lifecycle explicitly.
     pub fn into_handle(mut self) -> Arc<ConnectionHandle> {
-        self.handle.take().unwrap()
+        self.shut_down_on_drop = false;
+        self.handle.clone()
     }
 
     /// Explicitly shut down the connection, awaiting task completion.
     ///
     /// Unlike `Drop`, which initiates shutdown without waiting, this method
     /// waits for the connection's background tasks to stop.
-    pub async fn shutdown(mut self) {
-        if let Some(handle) = self.handle.take() {
-            handle.poison().await;
-        }
+    pub async fn shutdown(self) {
+        self.handle.poison().await;
     }
 }
 
 impl Drop for ClientConnection {
     fn drop(&mut self) {
-        if let Some(handle) = &self.handle {
-            let _ = handle.begin_poison();
+        if self.shut_down_on_drop {
+            let _ = self.handle.begin_poison();
         }
     }
 }
@@ -1342,8 +1402,7 @@ impl Drop for ClientConnection {
 impl std::ops::Deref for ClientConnection {
     type Target = ConnectionHandle;
     fn deref(&self) -> &ConnectionHandle {
-        // Safe: Option is None only after into_handle()/shutdown() consume self
-        self.handle.as_ref().unwrap()
+        &self.handle
     }
 }
 
@@ -2031,23 +2090,6 @@ mod tests {
     }
 
     #[test]
-    fn panicking_wake_during_poison_still_finishes_every_call() {
-        let mut state = ConnectionState::new();
-        let mut decode = |_: &[u8]| Ok(());
-        let mut decode2 = |_: &[u8]| Ok(());
-        // SAFETY: the decoders outlive the slots.
-        let slots = unsafe { [CallSlot::new(&mut decode), CallSlot::new(&mut decode2)] };
-        for slot in &slots {
-            state.register_call(NonNull::from(slot)).unwrap();
-            // SAFETY: no lock to contend with in this test.
-            unsafe { *slot.waker.get() = Some(panicking_waker()) };
-        }
-        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.poison()));
-        assert!(poisoned.is_err());
-        assert!(slots.iter().all(CallSlot::is_done));
-    }
-
-    #[test]
     fn test_poison_wakes_waiters() {
         let mut state = ConnectionState::new();
         let mut decode = |_: &[u8]| Ok(());
@@ -2057,7 +2099,8 @@ mod tests {
         // SAFETY: no lock to contend with in this test.
         unsafe { *slot.waker.get() = Some(std::task::Waker::noop().clone()) };
 
-        state.poison();
+        let (_, wakers) = state.poison();
+        assert_eq!(wakers.len(), 1);
         assert!(state.pending_requests.is_empty());
         assert!(state.poisoned);
         assert!(slot.is_done());
@@ -2138,7 +2181,7 @@ mod tests {
         let _faf_xid1 = state.register_fire_and_forget().unwrap();
         let _faf_xid2 = state.register_fire_and_forget().unwrap();
 
-        let faf_count = state.poison();
+        let (faf_count, _) = state.poison();
         assert_eq!(faf_count, 2, "expected 2 fire-and-forget entries");
         assert!(state.pending_requests.is_empty());
     }

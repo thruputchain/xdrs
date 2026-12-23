@@ -58,29 +58,13 @@ impl ServiceMap {
             return handler.dispatch(proc, data).await;
         }
 
-        let first_match = self.services.range(ProgVers::new(srv.prog(), 0)..);
-
-        if first_match
-            .clone()
-            .next()
-            .is_none_or(|entry| entry.0.prog() != srv.prog())
-        {
-            return Err(RpcError::ProgUnavail);
-        }
-
-        let low_vers = first_match.clone().next().unwrap().0.vers();
-        let high_vers = self
+        let mut versions = self
             .services
-            .range(..=ProgVers::new(srv.prog(), 0xffffffff))
-            .next_back()
-            .unwrap()
-            .0
-            .vers();
-
-        Err(RpcError::InvalidVersion {
-            low: low_vers,
-            high: high_vers,
-        })
+            .range(ProgVers::new(srv.prog(), 0)..=ProgVers::new(srv.prog(), u32::MAX))
+            .map(|(served, _)| served.vers());
+        let low = versions.next().ok_or(RpcError::ProgUnavail)?;
+        let high = versions.next_back().unwrap_or(low);
+        Err(RpcError::InvalidVersion { low, high })
     }
 }
 
