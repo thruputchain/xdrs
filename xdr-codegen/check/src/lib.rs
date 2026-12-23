@@ -3,7 +3,7 @@
 //! hogd's `x23/tests/rust_check`.
 
 #[rustfmt::skip]
-#[allow(missing_debug_implementations)]
+#[allow(missing_debug_implementations, clippy::wildcard_imports)]
 mod generated;
 pub use generated::*;
 

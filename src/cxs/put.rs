@@ -3,9 +3,9 @@
 
 #![allow(clippy::upper_case_acronyms)]
 
-use super::limits::*;
-use crate::serialize::writer::*;
-use crate::serialize::writer_unchecked::*;
+use super::limits::{IH_MAX, IH_MIN, UH_MAX};
+use crate::serialize::writer::{WriteError, WriteResult, Writer};
+use crate::serialize::writer_unchecked::WriterUnchecked;
 
 const V_MULTIBYTE: u8 = 63;
 const S_8BYTE: u8 = 3 << 6;

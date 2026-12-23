@@ -26,12 +26,12 @@ tokio::task_local! {
 /// You **must** call `peer()` before `tokio::spawn` — task-locals do not
 /// propagate into spawned tasks, so calling `peer()` inside one will panic.
 pub fn peer() -> Arc<dyn RpcSender> {
-    RPC_PEER.with(|s| s.clone())
+    RPC_PEER.with(Clone::clone)
 }
 
 /// Try to get the peer sender, returning `None` if called outside a dispatch context.
 pub fn try_peer() -> Option<Arc<dyn RpcSender>> {
-    RPC_PEER.try_with(|s| s.clone()).ok()
+    RPC_PEER.try_with(Clone::clone).ok()
 }
 
 /// Run a future with the given peer sender set in the task-local context.

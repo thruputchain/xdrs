@@ -2,8 +2,8 @@
 //! `(u64,u64)`, respectively.
 
 const _: () = {
-    use crate::read_xdr::*;
-    use crate::serialize::reader::*;
+    use crate::read_xdr::{ReadXDR, read_xdr};
+    use crate::serialize::reader::{ReadResult, Reader};
 
     impl<'r> ReadXDR<'r> for i128 {
         #[inline]
@@ -29,9 +29,9 @@ const _: () = {
 };
 
 const _: () = {
-    use crate::serialize::writer::*;
-    use crate::serialize::writer_unchecked::*;
-    use crate::write_xdr::*;
+    use crate::serialize::writer::{WriteResult, Writer};
+    use crate::serialize::writer_unchecked::WriterUnchecked;
+    use crate::write_xdr::{WriteXDR, write_xdr, write_xdr_unchecked};
 
     impl WriteXDR for i128 {
         #[inline]

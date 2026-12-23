@@ -6,8 +6,11 @@
 #![allow(dead_code)]
 
 use crate::ident;
-use crate::xdr::*;
-use alloc::string::*;
+use crate::xdr::{
+    Constant, Declaration, Definition, EnumBody, Ident, Specification, StructBody, TypeDef,
+    TypeSpec, Value,
+};
+use alloc::string::ToString;
 
 /// Types that can produce a complete XDR specification.
 pub trait HasSpecification {

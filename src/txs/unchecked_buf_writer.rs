@@ -5,7 +5,7 @@
 //! for writing TXS-encoded XDR data into a pre-allocated buffer of
 //! `MaybeUninit<u8>` that the caller guarantees is large enough.
 
-use super::put::*;
+use super::put::PutUnchecked;
 use core::mem::MaybeUninit;
 
 type Mu8 = MaybeUninit<u8>;
@@ -138,6 +138,7 @@ impl PutUnchecked for UncheckedBufWriter<'_> {
 mod tests {
     use super::*;
     use crate::serialize::writer_unchecked::WriterUnchecked;
+    use crate::txs::put::TXS;
 
     #[test]
     fn ints_and_bool() {

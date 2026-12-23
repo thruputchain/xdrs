@@ -1,6 +1,6 @@
 // Display impls for RPC-spec types
 
-use super::rpc::*;
+use super::rpc::{Constant, Id, Procedure, Program, Version};
 use core::fmt::{Display, Formatter, Result};
 
 impl Display for Id {

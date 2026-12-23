@@ -33,7 +33,10 @@ use thruput_rpc_driver::{
 };
 use tokio::net::TcpListener;
 
-use profile::*;
+use profile::{
+    SMOKE_PROG, TAG_CPU_PREFIX_READY, TAG_CPU_SPIN, TAG_ECHO, TAG_MUTEX, TAG_SLEEP,
+    TAG_SLEEP_MUTEX, decode_payload,
+};
 
 /// Shared state for the mutex-contention handler profile.
 struct SharedState {

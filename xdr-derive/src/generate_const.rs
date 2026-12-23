@@ -1,6 +1,8 @@
 use crate::attrs::discriminant_encoding;
-use crate::util::*;
-use darling::*;
+use crate::util::{
+    FieldAccess, check_enum_repr, check_variants, err, tmp_binding, variant_is_default,
+};
+use darling::{FromDeriveInput, FromField};
 use proc_macro2::TokenStream;
 use quote::quote;
 use std::collections::HashSet;

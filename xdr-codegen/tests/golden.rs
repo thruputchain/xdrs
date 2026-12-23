@@ -11,8 +11,8 @@ use xdr_codegen::rust::Options;
 
 fn options(on: &[&str], off: &[&str]) -> Options {
     Options {
-        features_on: on.iter().map(|s| s.to_string()).collect(),
-        features_off: off.iter().map(|s| s.to_string()).collect(),
+        features_on: on.iter().map(ToString::to_string).collect(),
+        features_off: off.iter().map(ToString::to_string).collect(),
         ..Options::default()
     }
 }

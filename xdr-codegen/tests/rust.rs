@@ -338,8 +338,8 @@ fn line_with(needle: &str, on: &[&str], off: &[&str]) -> Option<String> {
     let src = "union U switch (int k) { case 1: int v; default: void; };\n";
     let spec = xdr_codegen::parse(src).expect("parses").spec;
     let options = Options {
-        features_on: on.iter().map(|s| s.to_string()).collect(),
-        features_off: off.iter().map(|s| s.to_string()).collect(),
+        features_on: on.iter().map(ToString::to_string).collect(),
+        features_off: off.iter().map(ToString::to_string).collect(),
         ..Options::default()
     };
     let code = generate(&spec, &options).expect("generates");

@@ -7,7 +7,9 @@
 
 use std::collections::HashSet;
 
-use crate::ast::*;
+use crate::ast::{
+    DeclType, Declaration, Ident, Item, ItemKind, Member, StructBody, TypeSpec, UnionBody, Value,
+};
 use crate::diag::Diagnostic;
 
 pub(crate) fn check(items: &[Item], diags: &mut Vec<Diagnostic>) {

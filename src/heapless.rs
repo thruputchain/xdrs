@@ -4,7 +4,7 @@ use crate::serialize::reader::{ReadError, ReadResult, Reader};
 use crate::serialize::writer::{WriteResult, Writer};
 use crate::serialize::writer_unchecked::WriterUnchecked;
 use crate::txs;
-use crate::valid_u32::*;
+use crate::valid_u32::ValidU32;
 use crate::write_xdr::WriteXDR;
 
 use heapless::String;

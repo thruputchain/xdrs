@@ -1694,7 +1694,12 @@ impl CpuSetPool {
         }
 
         Ok(Self {
-            connections: StdMutex::new(pending.into_iter().map(|c| c.into_handle()).collect()),
+            connections: StdMutex::new(
+                pending
+                    .into_iter()
+                    .map(crate::connection::ClientConnection::into_handle)
+                    .collect(),
+            ),
             cpu_map,
             closed: AtomicBool::new(false),
         })
@@ -1837,7 +1842,7 @@ fn detect_llc_topology() -> (usize, Vec<usize>) {
         }
     }
     // Fallback: one connection total (no topology info)
-    let num_cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let num_cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let cpu_map = vec![0; num_cpus];
     (1, cpu_map)
 }

@@ -5,7 +5,7 @@
 //! for writing CXS-encoded XDR data into a pre-allocated buffer of
 //! `MaybeUninit<u8>` that the caller guarantees is large enough.
 
-use super::put::*;
+use super::put::PutUnchecked;
 use core::mem::MaybeUninit;
 
 type Mu8 = MaybeUninit<u8>;
@@ -95,6 +95,7 @@ impl PutUnchecked for UncheckedBufWriter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cxs::put::CXS;
     use crate::serialize::writer_unchecked::WriterUnchecked;
 
     // Writes `v` with both the checked and unchecked CXS writers and

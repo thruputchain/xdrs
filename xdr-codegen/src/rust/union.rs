@@ -15,7 +15,7 @@ use quote::quote;
 
 use super::Gen;
 use super::comment::Comment;
-use crate::ast::*;
+use crate::ast::{Ident, Number, TypeSpec, UnionBody, Value};
 use crate::diag::Span;
 
 /// What a `case` label is.

@@ -1,6 +1,9 @@
-use crate::attrs::*;
-use crate::util::*;
-use darling::*;
+use crate::attrs::{FieldAttrs, InputAttrs, discriminant_encoding, with_bound};
+use crate::util::{
+    FieldAccess, check_enum_repr, check_variants, err, find_default_variant, is_repr_packed,
+    modify_for_reader_impl, tmp_binding, token_reduce, variant_is_default,
+};
+use darling::{FromDeriveInput, FromField};
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::Result;

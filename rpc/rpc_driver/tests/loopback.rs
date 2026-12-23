@@ -443,6 +443,10 @@ impl RpcHandler for GatedService {
         let guard = SetOnDrop(self.dropped.clone());
         let _ = self.entered.send(());
         self.permits.acquire().await.unwrap().forget();
+        #[expect(
+            clippy::mem_forget,
+            reason = "the guard records only a dispatch dropped before it finishes"
+        )]
         std::mem::forget(guard);
         Ok(data.to_vec())
     }

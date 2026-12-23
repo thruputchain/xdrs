@@ -230,7 +230,12 @@ pub(crate) fn spawn_client_read_task(
 }
 
 pub(crate) mod dispatch {
-    use super::*;
+    use super::{
+        Arc, CallHeader, ConnectionHandle, FastHeader, Instrument, ProgVers, ReadHalf,
+        ReadTaskError, RpcSender, ServiceMap, YIELD_EVERY, copy_record, fast_header, parse_header,
+        prepare_success_response, route_reply, route_success, rpc_msg, send_response, with_peer,
+        yield_mid_burst,
+    };
     use crate::tcp_connection::TryRecord;
     use std::future::Future;
     use std::panic::AssertUnwindSafe;
@@ -304,8 +309,10 @@ pub(crate) mod dispatch {
     fn discard_panic_payload(panic: Panic, xid: u32, context: &'static str) {
         if let Err(drop_panic) = std::panic::catch_unwind(AssertUnwindSafe(|| drop(panic))) {
             tracing::error!(xid, context, "panic payload destructor panicked");
-            // Dropping a second malicious panic payload could unwind the
-            // connection task again. Leak only on this pathological path.
+            #[expect(
+                clippy::mem_forget,
+                reason = "dropping a second malicious panic payload could unwind the connection task again"
+            )]
             std::mem::forget(drop_panic);
         }
     }

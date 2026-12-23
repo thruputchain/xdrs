@@ -25,7 +25,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use proc_macro2::{Span as Pm2Span, TokenStream};
 use quote::{format_ident, quote};
 
-use crate::ast::*;
+use crate::ast::{
+    Const, DeclType, Declaration, EnumBody, Ident, Item, ItemKind, Named, Number, Spec, StructBody,
+    TypeSpec, Value,
+};
 use crate::diag::{Diagnostic, Span};
 use comment::{Comment, Markers};
 

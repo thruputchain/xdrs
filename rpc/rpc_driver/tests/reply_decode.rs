@@ -190,7 +190,10 @@ async fn forgetting_the_owning_future_keeps_its_decoder_alive() {
         std::task::Poll::Pending
     ));
     entered.notified().await;
-    // Intentionally leak the owning frame, as safe callers are allowed to do.
+    #[expect(
+        clippy::mem_forget,
+        reason = "safe callers are allowed to leak the owning frame"
+    )]
     std::mem::forget(call);
     release.notify_one();
     assert_eq!(

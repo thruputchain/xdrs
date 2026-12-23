@@ -213,7 +213,7 @@ pub mod tcp_connection;
 // - remove unneeded features (serde, spec)
 // - force enable xdrs feature
 #[rustfmt::skip]
-#[allow(unreachable_pub)]
+#[allow(unreachable_pub, clippy::wildcard_imports)]
 mod rpc_msg;
 
 mod rpc_error;

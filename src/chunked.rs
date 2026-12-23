@@ -13,8 +13,8 @@
 //! than `MAX` bytes or elements, as it does for an oversized `BytesM<MAX>`
 //! or `VecM<T, MAX>`.
 
-use crate::serialize::writer::*;
-use crate::serialize::writer_unchecked::*;
+use crate::serialize::writer::{WriteError, WriteResult, Writer};
+use crate::serialize::writer_unchecked::WriterUnchecked;
 use crate::{EncodesAs, WriteXDR};
 use core::ops::Deref;
 use xdr_common::{BytesM, StaticIfNoAlloc, VecM};

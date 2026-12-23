@@ -14,8 +14,13 @@
 //! Constructors that take a name validate it with [`ident`] and panic
 //! if it is not a valid XDR identifier.
 
-use crate::xdr::*;
-use alloc::string::*;
+#[cfg(feature = "ns")]
+use crate::xdr::Namespace;
+use crate::xdr::{
+    CaseSpec, ConstDef, Constant, Declaration, Definition, EnumBody, Ident, Specification,
+    StructBody, TypeDef, TypeSpec, UnionBody, Value, validate_xdr_identifier,
+};
+use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
