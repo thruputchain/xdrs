@@ -34,7 +34,7 @@ fn values_wire_equal(a: &Value, b: &Value) -> bool {
 fn const_wire_bits(c: &Constant) -> u32 {
     match *c {
         Constant::Unsigned(n) => n,
-        Constant::Signed(n) => n as u32,
+        Constant::Signed(n) => n.cast_unsigned(),
     }
 }
 

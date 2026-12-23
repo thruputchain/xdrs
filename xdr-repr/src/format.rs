@@ -67,10 +67,18 @@ impl Formatter {
         self.endln();
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "counts the levels a type nests"
+    )]
     fn start_indent(&mut self) {
         self.depth += 1;
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "every `end_indent` follows its `start_indent`"
+    )]
     fn end_indent(&mut self) {
         self.depth -= 1;
     }

@@ -343,6 +343,11 @@ impl TypeJsonRepr {
 /// # Panics
 ///
 /// Panics if the string is not a valid identifier, with a descriptive error message.
+#[expect(clippy::panic, reason = "an invalid identifier is documented to panic")]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a position is at most the length of `s`"
+)]
 pub fn validate_xdr_identifier(s: &str) {
     if s.is_empty() {
         panic!("XDR identifier cannot be empty");
@@ -708,6 +713,7 @@ impl TypeSpec {
     }
 
     /// Internal method that returns the type representation with proper classification.
+    #[expect(clippy::panic, reason = "XDR JSON has no form for an embedded enum")]
     fn get_type_json_repr(&self) -> TypeJsonRepr {
         use alloc::format;
         use alloc::string::String;
