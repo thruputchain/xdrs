@@ -12,7 +12,7 @@ use heapless::Vec;
 
 impl<'r, const N: usize> ReadXDR<'r> for Vec<u8, N> {
     fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
-        let bytes = r.read_opaque_variable(ValidU32::<N>::LEN)?;
+        let bytes = r.read_opaque_variable(ValidU32::<N>::VALUE)?;
 
         let mut s = Vec::new();
         s.extend_from_slice(bytes)
@@ -98,7 +98,7 @@ where
 
 impl<'r, const N: usize> ReadXDR<'r> for String<N> {
     fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
-        let bytes = r.read_opaque_variable(ValidU32::<N>::LEN)?;
+        let bytes = r.read_opaque_variable(ValidU32::<N>::VALUE)?;
         let slice = str::from_utf8(bytes).map_err(|_| ReadError::bad_utf8())?;
 
         let mut s = String::new();

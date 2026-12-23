@@ -27,9 +27,13 @@ pub struct TXS;
 
 /// The number of zero bytes that pad an opaque of `len` bytes to a 4-byte
 /// boundary.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a value modulo 4 is less than 4"
+)]
 #[inline]
-pub(super) const fn padding_len(len: usize) -> usize {
-    len.wrapping_neg() % 4
+pub(super) fn padding_len(len: usize) -> usize {
+    (4 - len % 4) % 4
 }
 
 /// The zero bytes that pad an opaque of `len` bytes to a 4-byte boundary.

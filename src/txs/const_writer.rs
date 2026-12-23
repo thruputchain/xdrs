@@ -8,14 +8,14 @@
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    reason = "a write past the end is documented to panic, and nothing sums past `usize`"
+    reason = "a write past the end is documented to panic, and only a length that no \
+              slice can have sums past `usize`"
 )]
 #![expect(
     clippy::cast_possible_truncation,
     reason = "each cast follows a range check; `TryFrom` is not const"
 )]
 
-use super::put::padding_len;
 use crate::discrim::DiscriminantEncoding;
 
 /// A const-compatible writer for TXS (Traditional XDR Serialization).
@@ -164,10 +164,14 @@ impl<const N: usize> ConstWriter<N> {
             "opaque length exceeds u32::MAX"
         );
         self.put_bytes(bytes);
-        let mut i = 0;
-        while i < padding_len(bytes.len()) {
-            self.put_byte(0);
-            i += 1;
+        let rem = bytes.len() % 4;
+        if rem != 0 {
+            let pad = 4 - rem;
+            let mut i = 0;
+            while i < pad {
+                self.put_byte(0);
+                i += 1;
+            }
         }
     }
 
@@ -244,7 +248,8 @@ pub const fn size_f64(_n: f64) -> usize {
 /// Returns the TXS encoded size of fixed-length opaque data (padded to 4-byte boundary).
 pub const fn size_opaque_fixed(len: usize) -> usize {
     assert!(len <= u32::MAX as usize, "opaque length exceeds u32::MAX");
-    len.next_multiple_of(4)
+    let rem = len % 4;
+    if rem != 0 { len + 4 - rem } else { len }
 }
 
 /// Returns the TXS encoded size of variable-length opaque data
@@ -341,7 +346,12 @@ pub const fn max_size_opaque_fixed(len: usize) -> Option<usize> {
     if len > u32::MAX as usize {
         return None;
     }
-    len.checked_next_multiple_of(4)
+    let rem = len % 4;
+    if rem != 0 {
+        len.checked_add(4 - rem)
+    } else {
+        Some(len)
+    }
 }
 
 /// Worst-case TXS encoded size of variable-length opaque data with declared

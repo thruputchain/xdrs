@@ -119,7 +119,7 @@ impl Put for BufWriter {
 
     #[expect(
         clippy::arithmetic_side_effects,
-        reason = "the caller checks that the length fits"
+        reason = "a slice length leaves room for padding"
     )]
     #[inline]
     fn put_opaque_fixed(&mut self, bytes: &[u8]) -> WriteResult<()> {

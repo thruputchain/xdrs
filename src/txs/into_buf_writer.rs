@@ -44,7 +44,7 @@ impl<'a> IntoBufWriter<'a> {
     {
         #[expect(
             clippy::arithmetic_side_effects,
-            reason = "two slice lengths cannot overflow a `usize`"
+            reason = "two slice lengths leave room for a prefix and padding"
         )]
         let extent = self.written + len;
         if extent > self.buf.len() {
@@ -104,7 +104,7 @@ impl<'a> Put for IntoBufWriter<'a> {
 
     #[expect(
         clippy::arithmetic_side_effects,
-        reason = "the caller checks that the length fits"
+        reason = "a slice length leaves room for padding"
     )]
     #[inline]
     fn put_opaque_fixed(&mut self, bytes: &[u8]) -> WriteResult<()> {

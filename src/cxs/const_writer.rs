@@ -8,7 +8,8 @@
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    reason = "a write past the end is documented to panic, and nothing sums past `usize`"
+    reason = "a write past the end is documented to panic, and only a length that no \
+              slice can have sums past `usize`"
 )]
 #![expect(
     clippy::cast_possible_truncation,

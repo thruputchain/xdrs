@@ -12,12 +12,23 @@ fn infallible() {
     TXS::check_codec(&val, expected);
 }
 
-/// A value no `Infallible` can encode is an error, not a panic.
+#[cfg(feature = "detailed-errors")]
 #[test]
 fn infallible_on_the_wire_is_an_error() {
-    type Never = core::convert::Infallible;
+    use core::convert::Infallible;
+    use xdrs::serialize::reader::ReadError::BadDiscriminator;
 
-    assert!(xdrs::txs::decode::<Result<u32, Never>>(&hex!("0000000100000000")).is_err());
-    assert!(xdrs::cxs::decode::<Result<u32, Never>>(&hex!("0100")).is_err());
-    assert!(xdrs::txs::decode::<Option<Never>>(&hex!("00000001")).is_err());
+    let txs = &hex!("0000000100000000");
+    assert!(matches!(
+        xdrs::txs::decode::<Result<u32, Infallible>>(txs),
+        Err(BadDiscriminator(0))
+    ));
+    assert!(matches!(
+        xdrs::txs::decode::<Option<Infallible>>(txs),
+        Err(BadDiscriminator(0))
+    ));
+    assert!(matches!(
+        xdrs::cxs::decode::<Result<u32, Infallible>>(&hex!("0100")),
+        Err(BadDiscriminator(0))
+    ));
 }

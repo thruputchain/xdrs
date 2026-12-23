@@ -505,7 +505,7 @@ impl<'r, const N: usize> ReadXDR<'r> for [u8; N] {
         let mut arr: [MU<u8>; N] = [MU::uninit(); N];
 
         // Panic-safe: arr has exactly N elements and len is N.
-        r.read_opaque_fixed_into(&mut arr, ValidU32::<N>::LEN)?;
+        r.read_opaque_fixed_into(&mut arr, ValidU32::<N>::VALUE)?;
 
         // SAFETY: read_opaque_fixed_into initialized all N elements.
         let arr = unsafe { mu::array_assume_init(arr) };
@@ -522,7 +522,7 @@ impl<'r, const N: usize> ReadXDR<'r> for [u8; N] {
         let bytes = unsafe { &mut *slot.as_mut_ptr().cast::<[MU<u8>; N]>() };
 
         // Panic-safe: bytes has exactly N elements and len is N.
-        r.read_opaque_fixed_into(bytes, ValidU32::<N>::LEN)?;
+        r.read_opaque_fixed_into(bytes, ValidU32::<N>::VALUE)?;
 
         // SAFETY: read_opaque_fixed_into initialized all N elements.
         Ok(unsafe { slot.assume_init() })
@@ -815,11 +815,8 @@ where
     R: Reader<'r>,
     T: ReadXDR<'r>,
 {
-    let cap = len.min(
-        MAX_PREALLOC_BYTES
-            .checked_div(core::mem::size_of::<T>())
-            .unwrap_or(MAX_PREALLOC_BYTES),
-    );
+    #[expect(clippy::arithmetic_side_effects, reason = "the divisor is at least 1")]
+    let cap = len.min(MAX_PREALLOC_BYTES / core::mem::size_of::<T>().max(1));
     let mut vec = alloc::vec::Vec::with_capacity(cap);
     fill_spare(r, &mut vec, cap)?;
 
@@ -829,7 +826,7 @@ where
             clippy::arithmetic_side_effects,
             reason = "the loop runs while `vec` is short of `len`"
         )]
-        let count = (len - vec.len()).min(vec.spare_capacity_mut().len());
+        let count = (len - vec.len()).min(vec.capacity() - vec.len());
         fill_spare(r, &mut vec, count)?;
     }
 

@@ -64,8 +64,6 @@ impl<'a> BufReader<'a> {
             core::hint::cold_path();
             return Err(ReadError::source_empty(requested, remaining));
         }
-        // The cursor is always within data. A request that fits in the
-        // remaining input also makes this addition safe from overflow.
         #[expect(
             clippy::arithmetic_side_effects,
             reason = "the sum is at most `data.len()`"
@@ -314,12 +312,10 @@ unsafe impl<'r> Reader<'r> for BufReader<'r> {
 
     #[inline]
     fn read_opaque_fixed(&mut self, len: usize) -> ReadResult<&'r [u8]> {
-        // SAFETY precondition: len must fit in u32 (all callers originate
-        // from u32 values: read_u32, ValidU32, or small literals).
         debug_assert!(len <= u32::MAX as usize);
         #[expect(
             clippy::cast_possible_truncation,
-            reason = "every caller has a length that fits"
+            reason = "every length comes from a `u32`, a `ValidU32` or a small literal"
         )]
         let len = len as u32;
         self.get_input(len)
