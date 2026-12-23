@@ -136,7 +136,9 @@ keywords.workspace = true
 categories = ["encoding", "no-std", "no-std::no-alloc"]
 
 exclude = [
+    ".cargo/",
     ".github/",
+    "CLAUDE.md",
     "rust-toolchain.toml",
     "ci.sh",
     "cooldown.toml",

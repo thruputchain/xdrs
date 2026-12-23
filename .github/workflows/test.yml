@@ -85,6 +85,10 @@ jobs:
       # held to the lints the libraries are.
       - name: Check clippy
         run: cargo clippy --locked --workspace --all-features --all-targets
+      # Library and binary code may not panic by accident: no unwrap, index,
+      # overflow or truncating cast. The alias is in .cargo/config.toml.
+      - name: Check clippy, strict
+        run: cargo clippy-strict
       - name: Check clippy (RPC crates)
         run: >-
           cargo clippy --all-targets --locked
