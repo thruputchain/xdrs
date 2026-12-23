@@ -13,11 +13,9 @@ use xdr_codegen::diag::{LineIndex, Severity};
 use xdr_codegen::rust::Options;
 use xdr_codegen::{NAME, ParseOptions};
 
-const USAGE: &str = concat!(
-    "usage: ",
-    // `NAME`, spelled out because `concat!` takes only literals.
-    env!("CARGO_PKG_NAME"),
-    " [OPTIONS] [-o FILE] file.x
+fn usage() -> String {
+    format!(
+        "usage: {NAME} [OPTIONS] [-o FILE] file.x
   --help                      print usage and exit
   --version                   print version and exit
   --strict                    fail if there are any warnings
@@ -25,12 +23,14 @@ const USAGE: &str = concat!(
   -o FILE                     write to FILE (`-` for standard output);
                               by default, file.rs in the current directory
   --max-depth N               let namespaces and inline structs and unions
-                              nest N deep (default 32)
+                              nest N deep (default {})
   --recursive_type TYPE       box TYPE wherever it appears
   --rust-feature FEATURE      treat FEATURE as on, instead of gating on it
   --rust-no-feature FEATURE   treat FEATURE as off, leaving out what it gates
-"
-);
+",
+        ParseOptions::default().max_depth
+    )
+}
 
 fn main() -> ExitCode {
     match run() {
@@ -45,7 +45,7 @@ fn main() -> ExitCode {
 }
 
 fn usage_error(message: &str) -> String {
-    format!("{NAME}: {message}\n{USAGE}")
+    format!("{NAME}: {message}\n{}", usage())
 }
 
 /// Fails with a message for `main` to print, or with an empty one when the
@@ -70,7 +70,7 @@ fn run() -> Result<(), String> {
         };
         match text {
             "--help" => {
-                print!("{USAGE}");
+                print!("{}", usage());
                 return Ok(());
             }
             "--version" => {

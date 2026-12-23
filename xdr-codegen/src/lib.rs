@@ -64,8 +64,7 @@ pub struct Parsed {
 #[derive(Clone, Debug)]
 pub struct ParseOptions {
     /// How deep namespaces and inline structs and unions may nest. Deeper is
-    /// an error, where it could otherwise overflow the stack: a level takes
-    /// up to 16 KiB of it in an unoptimized build.
+    /// an error, where it could otherwise overflow the stack.
     pub max_depth: usize,
 }
 
