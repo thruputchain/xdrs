@@ -17,6 +17,7 @@ pub struct ConnectionConfig {
     pub(crate) max_message_size: u32,
     pub(crate) services: Arc<ServiceMap>,
     pub(crate) output_admission_threshold_bytes: Option<usize>,
+    pub(crate) max_output_bytes: Option<usize>,
     pub(crate) max_suspended_handlers: Option<usize>,
     /// Size of the per-connection TCP read buffer in bytes.
     ///
@@ -33,6 +34,7 @@ impl Default for ConnectionConfig {
             max_message_size: 0x100_0000,
             services: Arc::new(ServiceMap::default()),
             output_admission_threshold_bytes: None,
+            max_output_bytes: None,
             max_suspended_handlers: None,
             read_buffer_size: 65536,
         }
@@ -68,7 +70,8 @@ impl ConnectionConfig {
     /// receive `SYSTEM_ERR` before their handler is invoked. The connection
     /// stays open and incoming REPLYs continue to be routed.
     ///
-    /// All outgoing REPLYs, including errors and results of already accepted
+    /// Unless [a hard limit](Self::with_max_output_bytes) is also set, all
+    /// outgoing REPLYs, including errors and results of already accepted
     /// calls, are queued regardless of the threshold. This is an admission
     /// threshold, not a hard memory bound: a peer that keeps sending calls
     /// without reading replies can still grow the output queue.
@@ -82,6 +85,25 @@ impl ConnectionConfig {
     /// Default: `None` (unlimited). `Some(0)` refuses new calls but allows replies.
     pub fn with_output_admission_threshold_bytes(mut self, limit: Option<usize>) -> Self {
         self.output_admission_threshold_bytes = limit;
+        self
+    }
+
+    /// Limit the total buffer capacity retained by this TCP writer.
+    ///
+    /// Counts CALLs and REPLYs, including errors and partially written records,
+    /// using the same accounting as [admission](Self::with_output_admission_threshold_bytes).
+    /// This excludes encoding temporaries, handler state and socket buffers.
+    /// Size for the largest permitted reply allocation plus concurrent traffic.
+    ///
+    /// A CALL that does not fit fails locally with `SystemError`. If a REPLY
+    /// does not fit, the driver closes the connection, dropping queued output
+    /// and failing outstanding calls as on any disconnect. The handler may
+    /// already have executed. A lower admission threshold leaves room for
+    /// replies before this limit is reached.
+    ///
+    /// Default: `None` (unlimited). `Some(0)` leaves no room for any record.
+    pub fn with_max_output_bytes(mut self, limit: Option<usize>) -> Self {
+        self.max_output_bytes = limit;
         self
     }
 

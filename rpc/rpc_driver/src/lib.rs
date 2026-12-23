@@ -65,9 +65,11 @@
 //! the reader waits/yields. A flush includes preceding calls in wire order.
 //! Successful read-buffer refills do not split output batches.
 //! Replies produced while the reader is waiting flush immediately. Only a
-//! full socket needs a background writable-readiness task. Applications own
-//! admission control; the transport neither queues handlers behind permits
-//! nor rejects calls based on its output backlog.
+//! full socket needs a background writable-readiness task. By default the
+//! driver imposes no output or handler limits. Public listeners can opt into
+//! [output admission](ConnectionConfig::with_output_admission_threshold_bytes),
+//! [a hard output cap](ConnectionConfig::with_max_output_bytes), and
+//! [handler limits](ConnectionConfig::with_max_suspended_handlers).
 //!
 //! ## Bidirectional RPC
 //!
