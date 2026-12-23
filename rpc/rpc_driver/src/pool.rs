@@ -23,6 +23,7 @@
 //!   closes. Models x23 async RPC over a handful of connections.
 
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::sync::{
     Arc, Mutex as StdMutex,
     atomic::{AtomicBool, Ordering},
@@ -417,10 +418,14 @@ impl FixedSerialPool {
                 }
             }
         }
-        let connections = pending
+        let clients: Vec<_> = pending
             .into_iter()
-            .map(|client| Arc::new(StdMutex::new(Some(client.into_handle()))))
-            .collect::<Vec<_>>();
+            .map(crate::connection::ClientConnection::into_handle)
+            .collect();
+        let connections: Vec<_> = clients
+            .iter()
+            .map(|client| Arc::new(StdMutex::new(Some(client.clone()))))
+            .collect();
 
         let inner = Arc::new(FixedSerialPoolInner {
             closed: AtomicBool::new(false),
@@ -430,35 +435,25 @@ impl FixedSerialPool {
             connections: connections.clone(),
         });
 
-        for connection_slot in connections {
+        for (mut client, connection_slot) in clients.into_iter().zip(connections) {
             let worker_rx = rx.clone();
             let worker_factory = connection_factory.clone();
-            let mut client = lock(&connection_slot)
-                .clone()
-                .expect("new fixed pool worker should have a connection");
             let join = tokio::spawn(async move {
                 let _connection_guard = FixedWorkerConnectionGuard(connection_slot.clone());
                 loop {
-                    // Acquire the shared receiver lock. The next idle worker
-                    // wins the lock and takes the next request.
-                    let req = {
-                        let mut guard = worker_rx.lock().await;
-                        guard.recv().await
-                    };
-                    // Lock is released here before we do the RPC call,
-                    // so other workers can pick up requests concurrently.
-
-                    let req = match req {
-                        Some(r) => r,
-                        None => break, // Channel closed, pool is shutting down.
-                    };
-                    let PoolRequest {
+                    // The next idle worker wins the shared receiver lock and
+                    // takes the next request. The lock is held for this
+                    // statement only, not for the RPC call.
+                    let Some(PoolRequest {
                         progvers,
                         proc_num,
                         call,
                         queue_permit,
                         reply,
-                    } = req;
+                    }) = worker_rx.lock().await.recv().await
+                    else {
+                        break; // Channel closed, pool is shutting down.
+                    };
                     drop(queue_permit);
 
                     // The read task can poison an idle connection after its peer
@@ -759,7 +754,19 @@ impl DynamicPool {
         self.connection_factory.connect().await
     }
 
+    /// Whether another connection may be opened beside `open` installed ones
+    /// and those being connected. Hold the `connections` lock until the slot
+    /// is reserved.
+    fn has_room(&self, open: usize) -> bool {
+        open.saturating_add(self.connecting.load(Ordering::SeqCst)) < self.max_connections
+    }
+
     /// Select or create a connection with the fewest pending requests.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "`connections` stays locked until the new slot is reserved, or two \
+                  callers could both take the last one"
+    )]
     async fn lease_connection(&self) -> Result<Arc<ConnectionHandle>, RpcError> {
         loop {
             if self.closed.load(Ordering::SeqCst) {
@@ -777,42 +784,21 @@ impl DynamicPool {
                 }
 
                 // Remove poisoned connections before any selection logic.
-                let mut i = 0;
-                while i < conns.len() {
-                    if conns[i].handle.is_poisoned() {
-                        conns.swap_remove(i);
-                    } else {
-                        i += 1;
-                    }
-                }
+                conns.retain(|conn| !conn.handle.is_poisoned());
 
-                if !conns.is_empty() {
-                    let (min_idx, min_pending) = conns
-                        .iter()
-                        .enumerate()
-                        .map(|(i, c)| (i, c.handle.num_pending_requests()))
-                        .min_by_key(|&(_, p)| p)
-                        .expect("bug: conns is non-empty but min_by_key returned None");
-
-                    if min_pending == 0 {
-                        conns[min_idx].last_used = Instant::now();
-                        return Ok(conns[min_idx].handle.clone());
+                let open = conns.len();
+                let has_room = || self.has_room(open);
+                let least_loaded = conns
+                    .iter_mut()
+                    .map(|conn| (conn.handle.num_pending_requests(), conn))
+                    .min_by_key(|&(pending, _)| pending);
+                match least_loaded {
+                    Some((pending, conn)) if pending == 0 || !has_room() => {
+                        conn.last_used = Instant::now();
+                        return Ok(conn.handle.clone());
                     }
-
-                    let total_connections = conns.len() + self.connecting.load(Ordering::SeqCst);
-                    if total_connections < self.max_connections {
-                        connect_slot = Some(ConnectingSlot::reserve(self));
-                    } else {
-                        conns[min_idx].last_used = Instant::now();
-                        return Ok(conns[min_idx].handle.clone());
-                    }
-                } else {
-                    let total_connections = self.connecting.load(Ordering::SeqCst);
-                    if total_connections < self.max_connections {
-                        connect_slot = Some(ConnectingSlot::reserve(self));
-                    } else {
-                        should_wait = true;
-                    }
+                    None if !has_room() => should_wait = true,
+                    _ => connect_slot = Some(ConnectingSlot::reserve(self)),
                 }
             }
 
@@ -833,8 +819,7 @@ impl DynamicPool {
                     if self.closed.load(Ordering::SeqCst) {
                         return Err(RpcError::PoolClosed);
                     }
-                    let total_connections = conns.len() + self.connecting.load(Ordering::SeqCst);
-                    if !conns.is_empty() || total_connections < self.max_connections {
+                    if !conns.is_empty() || self.has_room(conns.len()) {
                         continue;
                     }
                 }
@@ -876,6 +861,7 @@ impl DynamicPool {
                     handle: handle.clone(),
                     last_used: Instant::now(),
                 });
+                drop(conns);
                 return Ok(handle);
             }
         }
@@ -918,29 +904,23 @@ impl DynamicPool {
     /// have been poisoned (remote peer closed the connection).
     async fn evict_idle(&self) {
         let mut conns = self.connections.lock().await;
-        let mut i = 0;
-        while i < conns.len() {
-            let poisoned = conns[i].handle.is_poisoned();
-            let idle_duration = conns[i].last_used.elapsed();
-            let pending = conns[i].handle.num_pending_requests();
+        conns.retain(|conn| {
             // Poisoned connections are evicted unconditionally: the read task has
             // already called poison(), waking all in-flight waiters. Those futures
             // will resolve to SystemError and decrement pending_count on their own.
-            if poisoned || (pending == 0 && idle_duration > self.idle_ttl) {
-                let removed = conns.swap_remove(i);
-                if !poisoned {
-                    // Poison in background to avoid holding the lock during
-                    // async poison. Already-poisoned connections don't need this
-                    // — the read task already called poison() when it detected EOF.
-                    tokio::spawn(async move {
-                        removed.handle.poison().await;
-                    });
-                }
-                // Don't increment i — swap_remove moved the last element here.
-            } else {
-                i += 1;
+            if conn.handle.is_poisoned() {
+                return false;
             }
-        }
+            let idle =
+                conn.handle.num_pending_requests() == 0 && conn.last_used.elapsed() > self.idle_ttl;
+            if idle {
+                // Poison in background to avoid holding the lock during
+                // async poison.
+                let handle = conn.handle.clone();
+                tokio::spawn(async move { handle.poison().await });
+            }
+            !idle
+        });
     }
 
     /// Spawn a background task that periodically evicts idle connections.
@@ -951,6 +931,10 @@ impl DynamicPool {
     /// nonzero `idle_ttl`.
     pub fn start_evictor(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
         let weak = Arc::downgrade(self);
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "halving a Duration cannot overflow"
+        )]
         let interval = self.idle_ttl / 2;
         let join = tokio::spawn(async move {
             loop {
@@ -1067,6 +1051,8 @@ struct MultiplexSlot {
 
 struct MultiplexInner {
     slots: Vec<MultiplexSlot>,
+    /// The length of `slots`.
+    size: NonZeroUsize,
     /// Rotates the starting point of the least-loaded scan so idle
     /// connections are used in turn rather than always the first.
     cursor: std::sync::atomic::AtomicUsize,
@@ -1162,9 +1148,7 @@ impl MultiplexPool {
         connections: usize,
         connection_factory: ConnectionFactory,
     ) -> Result<Self, RpcError> {
-        if connections == 0 {
-            return Err(RpcError::InvalidPoolConfiguration);
-        }
+        let size = NonZeroUsize::new(connections).ok_or(RpcError::InvalidPoolConfiguration)?;
 
         // `pending` holds `ClientConnection`s, whose RAII drop poisons the
         // partial connections if construction is canceled mid-loop.
@@ -1197,6 +1181,7 @@ impl MultiplexPool {
         Ok(Self {
             inner: Arc::new(MultiplexInner {
                 slots,
+                size,
                 cursor: std::sync::atomic::AtomicUsize::new(0),
                 connection_factory,
                 closed: AtomicBool::new(false),
@@ -1208,7 +1193,7 @@ impl MultiplexPool {
 
     /// Returns the configured connection count.
     pub fn size(&self) -> usize {
-        self.inner.slots.len()
+        self.inner.size.get()
     }
 
     /// Returns the number of calls in flight across all connections.
@@ -1258,6 +1243,15 @@ impl MultiplexInner {
         (replacements, connection_shutdowns)
     }
 
+    /// The slot at `index`, which came from [`lease`](Self::lease).
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`lease` takes indices below `size`"
+    )]
+    fn slot(&self, index: usize) -> &MultiplexSlot {
+        &self.slots[index]
+    }
+
     /// Run `future` unless the pool closes first.
     async fn until_closed<F: Future>(&self, future: F) -> Option<F::Output> {
         let notified = self.closed_notify.notified();
@@ -1282,19 +1276,15 @@ impl MultiplexInner {
     /// whose connection the peer closed is noticed here, handed to a
     /// background replacement, and skipped like any other replacing slot.
     fn lease(self: &Arc<Self>) -> Result<Lease<'_>, RpcError> {
-        let n = self.slots.len();
         loop {
             if self.closed.load(Ordering::SeqCst) {
                 return Err(RpcError::PoolClosed);
             }
-            let start = self.cursor.fetch_add(1, Ordering::Relaxed) % n;
+            let start = self.cursor.fetch_add(1, Ordering::Relaxed) % self.size;
             let mut best: Option<(usize, usize)> = None;
-            let mut fallback: Option<usize> = None;
-            for offset in 0..n {
-                let index = (start + offset) % n;
-                let slot = &self.slots[index];
+            for index in (start..self.size.get()).chain(0..start) {
+                let slot = self.slot(index);
                 if slot.replacing.load(Ordering::Acquire) {
-                    fallback.get_or_insert(index);
                     continue;
                 }
                 let in_flight = slot.in_flight.load(Ordering::Relaxed);
@@ -1307,11 +1297,12 @@ impl MultiplexInner {
             }
             let index = match best {
                 Some((index, observed)) => {
-                    if self.slots[index]
+                    if self
+                        .slot(index)
                         .in_flight
                         .compare_exchange(
                             observed,
-                            observed + 1,
+                            observed.saturating_add(1),
                             Ordering::AcqRel,
                             Ordering::Relaxed,
                         )
@@ -1326,13 +1317,11 @@ impl MultiplexInner {
                     // Every connection is being replaced. Send on the first
                     // one anyway so the call fails fast with SystemError
                     // rather than waiting for a replacement.
-                    let index = fallback.expect("bug: pool has at least one slot");
-                    self.slots[index].in_flight.fetch_add(1, Ordering::Relaxed);
-                    index
+                    self.slot(start).in_flight.fetch_add(1, Ordering::Relaxed);
+                    start
                 }
             };
-            let slot = &self.slots[index];
-            let handle = read(&slot.handle).clone();
+            let handle = read(&self.slot(index).handle).clone();
             let lease = Lease {
                 inner: self,
                 index,
@@ -1352,7 +1341,7 @@ impl MultiplexInner {
     /// Replace the connection in `slot` once, in the background, if `handle`
     /// is still the one installed there.
     fn replace(self: &Arc<Self>, index: usize, handle: &Arc<ConnectionHandle>) {
-        let slot = &self.slots[index];
+        let slot = self.slot(index);
         if !Arc::ptr_eq(&*read(&slot.handle), handle)
             || slot
                 .replacing
@@ -1378,7 +1367,7 @@ impl MultiplexInner {
                 };
                 match result {
                     Ok(connection) => {
-                        let slot = &inner.slots[index];
+                        let slot = inner.slot(index);
                         let mut installed = write(&slot.handle);
                         if inner.closed.load(Ordering::SeqCst) {
                             // Shutdown already snapshotted this slot's old
@@ -1438,7 +1427,8 @@ struct Lease<'a> {
 
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
-        self.inner.slots[self.index]
+        self.inner
+            .slot(self.index)
             .in_flight
             .fetch_sub(1, Ordering::Relaxed);
     }
@@ -1716,24 +1706,15 @@ impl CpuSetPool {
     #[inline]
     fn connection_for_current_cpu(&self) -> Result<Arc<ConnectionHandle>, RpcError> {
         let connections = lock(&self.connections);
-        if connections.is_empty() {
-            return Err(RpcError::PoolClosed);
-        }
-
         let cpu_id = current_cpu() as usize;
-        let bucket = if cpu_id < self.cpu_map.len() {
-            let b = self.cpu_map[cpu_id];
-            if b < connections.len() {
-                b
-            } else {
-                // Unmapped CPU (offline/no L3) — modular fallback
-                cpu_id % connections.len()
-            }
-        } else {
-            // CPU id out of range (hot-plugged?) — modular fallback
-            cpu_id % connections.len()
-        };
-        Ok(connections[bucket].clone())
+        self.cpu_map
+            .get(cpu_id)
+            .and_then(|&bucket| connections.get(bucket))
+            // A CPU out of range (hot-plugged?) or unmapped (offline, no L3)
+            // falls back to a connection by modulus. Shutdown leaves none.
+            .or_else(|| connections.get(cpu_id.checked_rem(connections.len())?))
+            .cloned()
+            .ok_or(RpcError::PoolClosed)
     }
 
     fn connection_for_request(&self) -> Result<Arc<ConnectionHandle>, RpcError> {
@@ -1821,7 +1802,7 @@ fn current_cpu() -> u32 {
     {
         // SAFETY: sched_getcpu() is always safe to call, returns -1 on error.
         let cpu = unsafe { libc::sched_getcpu() };
-        if cpu < 0 { 0 } else { cpu as u32 }
+        u32::try_from(cpu).unwrap_or(0)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -1882,13 +1863,18 @@ fn llc_topology_for_cpus(
     mut read_group: impl FnMut(usize) -> Option<String>,
 ) -> Option<(usize, Vec<usize>)> {
     let mut llc_groups = std::collections::BTreeMap::new();
-    let mut cpu_map = vec![usize::MAX; cpus.iter().max()? + 1];
+    let mut cpu_map = vec![usize::MAX; cpus.iter().max()?.checked_add(1)?];
     for &cpu in cpus {
         let Some(group) = read_group(cpu).filter(|s| !s.is_empty()) else {
             continue;
         };
         let next = llc_groups.len();
-        cpu_map[cpu] = *llc_groups.entry(group).or_insert(next);
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "`cpu_map` reaches the highest of `cpus`"
+        )]
+        let bucket = &mut cpu_map[cpu];
+        *bucket = *llc_groups.entry(group).or_insert(next);
     }
     if llc_groups.is_empty() {
         return None;
