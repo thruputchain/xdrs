@@ -1,8 +1,5 @@
-//! Locking that ignores poison.
-//!
-//! No critical section in this crate leaves its data half updated when it
-//! panics, and `Drop` impls take many of these locks, where a second panic
-//! would abort the process.
+//! Locking that ignores poison: a panic under any lock here leaves data the
+//! next holder can use, and unwrapping poison in a `Drop` can abort the process.
 
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 

@@ -23,7 +23,6 @@
 //!   closes. Models x23 async RPC over a handful of connections.
 
 use std::net::SocketAddr;
-use std::num::NonZeroUsize;
 use std::sync::{
     Arc, Mutex as StdMutex,
     atomic::{AtomicBool, Ordering},
@@ -757,8 +756,12 @@ impl DynamicPool {
     /// Whether another connection may be opened beside `open` installed ones
     /// and those being connected. Hold the `connections` lock until the slot
     /// is reserved.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "counts of connections open or being opened"
+    )]
     fn has_room(&self, open: usize) -> bool {
-        open.saturating_add(self.connecting.load(Ordering::SeqCst)) < self.max_connections
+        open + self.connecting.load(Ordering::SeqCst) < self.max_connections
     }
 
     /// Select or create a connection with the fewest pending requests.
@@ -861,7 +864,6 @@ impl DynamicPool {
                     handle: handle.clone(),
                     last_used: Instant::now(),
                 });
-                drop(conns);
                 return Ok(handle);
             }
         }
@@ -1051,8 +1053,6 @@ struct MultiplexSlot {
 
 struct MultiplexInner {
     slots: Vec<MultiplexSlot>,
-    /// The length of `slots`.
-    size: NonZeroUsize,
     /// Rotates the starting point of the least-loaded scan so idle
     /// connections are used in turn rather than always the first.
     cursor: std::sync::atomic::AtomicUsize,
@@ -1148,7 +1148,9 @@ impl MultiplexPool {
         connections: usize,
         connection_factory: ConnectionFactory,
     ) -> Result<Self, RpcError> {
-        let size = NonZeroUsize::new(connections).ok_or(RpcError::InvalidPoolConfiguration)?;
+        if connections == 0 {
+            return Err(RpcError::InvalidPoolConfiguration);
+        }
 
         // `pending` holds `ClientConnection`s, whose RAII drop poisons the
         // partial connections if construction is canceled mid-loop.
@@ -1181,7 +1183,6 @@ impl MultiplexPool {
         Ok(Self {
             inner: Arc::new(MultiplexInner {
                 slots,
-                size,
                 cursor: std::sync::atomic::AtomicUsize::new(0),
                 connection_factory,
                 closed: AtomicBool::new(false),
@@ -1193,7 +1194,7 @@ impl MultiplexPool {
 
     /// Returns the configured connection count.
     pub fn size(&self) -> usize {
-        self.inner.size.get()
+        self.inner.slots.len()
     }
 
     /// Returns the number of calls in flight across all connections.
@@ -1246,7 +1247,7 @@ impl MultiplexInner {
     /// The slot at `index`, which came from [`lease`](Self::lease).
     #[expect(
         clippy::indexing_slicing,
-        reason = "`lease` takes indices below `size`"
+        reason = "`lease` takes indices below the slot count"
     )]
     fn slot(&self, index: usize) -> &MultiplexSlot {
         &self.slots[index]
@@ -1275,14 +1276,19 @@ impl MultiplexInner {
     /// serialize on it: the loser rescans and lands on the next one. A slot
     /// whose connection the peer closed is noticed here, handed to a
     /// background replacement, and skipped like any other replacing slot.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "a pool has at least one slot, and `observed` counts live calls"
+    )]
     fn lease(self: &Arc<Self>) -> Result<Lease<'_>, RpcError> {
+        let n = self.slots.len();
         loop {
             if self.closed.load(Ordering::SeqCst) {
                 return Err(RpcError::PoolClosed);
             }
-            let start = self.cursor.fetch_add(1, Ordering::Relaxed) % self.size;
+            let start = self.cursor.fetch_add(1, Ordering::Relaxed) % n;
             let mut best: Option<(usize, usize)> = None;
-            for index in (start..self.size.get()).chain(0..start) {
+            for index in (start..n).chain(0..start) {
                 let slot = self.slot(index);
                 if slot.replacing.load(Ordering::Acquire) {
                     continue;
@@ -1302,7 +1308,7 @@ impl MultiplexInner {
                         .in_flight
                         .compare_exchange(
                             observed,
-                            observed.saturating_add(1),
+                            observed + 1,
                             Ordering::AcqRel,
                             Ordering::Relaxed,
                         )
@@ -1704,17 +1710,31 @@ impl CpuSetPool {
 
     /// Get the connection for the current CPU.
     #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "`connections` is not empty, and each index is below its length"
+    )]
     fn connection_for_current_cpu(&self) -> Result<Arc<ConnectionHandle>, RpcError> {
         let connections = lock(&self.connections);
+        if connections.is_empty() {
+            return Err(RpcError::PoolClosed);
+        }
+
         let cpu_id = current_cpu() as usize;
-        self.cpu_map
-            .get(cpu_id)
-            .and_then(|&bucket| connections.get(bucket))
-            // A CPU out of range (hot-plugged?) or unmapped (offline, no L3)
-            // falls back to a connection by modulus. Shutdown leaves none.
-            .or_else(|| connections.get(cpu_id.checked_rem(connections.len())?))
-            .cloned()
-            .ok_or(RpcError::PoolClosed)
+        let bucket = if cpu_id < self.cpu_map.len() {
+            let b = self.cpu_map[cpu_id];
+            if b < connections.len() {
+                b
+            } else {
+                // Unmapped CPU (offline/no L3) — modular fallback
+                cpu_id % connections.len()
+            }
+        } else {
+            // CPU id out of range (hot-plugged?) — modular fallback
+            cpu_id % connections.len()
+        };
+        Ok(connections[bucket].clone())
     }
 
     fn connection_for_request(&self) -> Result<Arc<ConnectionHandle>, RpcError> {
@@ -1733,9 +1753,10 @@ impl CpuSetPool {
             return Vec::new();
         }
 
-        let mut connections = lock(&self.connections);
+        // Taken out first: poisoning a connection runs its callers' wakers.
+        let connections = std::mem::take(&mut *lock(&self.connections));
         connections
-            .drain(..)
+            .into_iter()
             .map(|conn| conn.begin_poison())
             .collect()
     }
@@ -1863,7 +1884,11 @@ fn llc_topology_for_cpus(
     mut read_group: impl FnMut(usize) -> Option<String>,
 ) -> Option<(usize, Vec<usize>)> {
     let mut llc_groups = std::collections::BTreeMap::new();
-    let mut cpu_map = vec![usize::MAX; cpus.iter().max()?.checked_add(1)?];
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "CPU ids are far below usize::MAX"
+    )]
+    let mut cpu_map = vec![usize::MAX; cpus.iter().max()? + 1];
     for &cpu in cpus {
         let Some(group) = read_group(cpu).filter(|s| !s.is_empty()) else {
             continue;

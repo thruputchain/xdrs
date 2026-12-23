@@ -246,6 +246,53 @@ async fn a_waker_panic_fails_its_own_call_only() {
     server.abort();
 }
 
+/// A waker that panics when woken.
+fn waker_that_panics_on_wake() -> std::task::Waker {
+    use std::task::{RawWaker, RawWakerVTable};
+    static VTABLE: RawWakerVTable = RawWakerVTable::new(
+        |data| RawWaker::new(data, &VTABLE),
+        |_| panic!("wake"),
+        |_| panic!("wake_by_ref"),
+        |_| {},
+    );
+    // SAFETY: the vtable never dereferences the data pointer.
+    unsafe { std::task::Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) }
+}
+
+#[tokio::test]
+async fn poisoning_wakes_every_call_past_a_waker_panic() {
+    let (client, _entered, _release, server) = setup().await;
+    let mut panicking = Box::pin(client.send_call(PROG, 1, request(&client)));
+    let waker = waker_that_panics_on_wake();
+    assert!(
+        panicking
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(&waker))
+            .is_pending()
+    );
+    let calls: Vec<_> = (0..32)
+        .map(|_| {
+            let client = client.clone();
+            tokio::spawn(async move { client.send_call(PROG, 1, request(&client)).await })
+        })
+        .collect();
+    while client.num_pending_requests() < 33 {
+        tokio::task::yield_now().await;
+    }
+
+    client.poison().await;
+    for call in calls {
+        let failed = tokio::time::timeout(Duration::from_secs(5), call)
+            .await
+            .expect("poisoning wakes the call")
+            .unwrap();
+        assert_eq!(failed.unwrap_err(), RpcError::SystemError);
+    }
+    assert_eq!(panicking.await.unwrap_err(), RpcError::SystemError);
+    assert_eq!(client.num_pending_requests(), 0);
+    server.abort();
+}
+
 struct DropFlag(Arc<AtomicUsize>);
 impl Drop for DropFlag {
     fn drop(&mut self) {

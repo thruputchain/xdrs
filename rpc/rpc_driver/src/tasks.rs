@@ -179,7 +179,8 @@ fn fast_header(record: &[u8]) -> Option<(FastHeader, &[u8])> {
 fn split_words<const N: usize>(record: &[u8]) -> Option<([u32; N], &[u8])> {
     let (words, _) = record.as_chunks();
     let words = words.first_chunk()?.map(u32::from_be_bytes);
-    Some((words, record.get(size_of_val(&words)..)?))
+    let (_, payload) = record.split_at(size_of_val(&words));
+    Some((words, payload))
 }
 
 /// Decode the RPC header at the front of `record`, returning the payload
@@ -414,6 +415,10 @@ pub(crate) mod dispatch {
         with_peer(sender, serve_inner(service_map, client_cbs, read_half)).await
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`since_yield` stops at YIELD_EVERY, and the u64s would take centuries to fill"
+    )]
     async fn serve_inner(
         service_map: &Arc<ServiceMap>,
         client_cbs: &Arc<ConnectionHandle>,
@@ -436,7 +441,7 @@ pub(crate) mod dispatch {
 
             let record = match read_half.try_read_record() {
                 Ok(TryRecord::Ready(record)) => {
-                    since_yield = since_yield.saturating_add(1);
+                    since_yield += 1;
                     record
                 }
                 Ok(TryRecord::Invalid) => break Err(ReadTaskError::Shutdown),
@@ -539,7 +544,7 @@ pub(crate) mod dispatch {
             };
 
             if let Poll::Ready(result) = probe {
-                ready_calls = ready_calls.saturating_add(1);
+                ready_calls += 1;
                 span.record("ready", true);
                 let result = {
                     let _enter = span.enter();
@@ -563,7 +568,7 @@ pub(crate) mod dispatch {
                 continue;
             }
 
-            suspended_calls = suspended_calls.saturating_add(1);
+            suspended_calls += 1;
             span.record("ready", false);
 
             if let Some(limit) = client_cbs.max_suspended_handlers

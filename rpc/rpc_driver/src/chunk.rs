@@ -137,12 +137,16 @@ pub struct ChunkedVector<P> {
 
 impl<P: ChunkPart> ChunkedVector<P> {
     /// Takes the chunks in the order their items are to be read.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "only zero-sized items could number more than usize::MAX"
+    )]
     pub fn new(chunks: Vec<P>) -> Self {
         let mut end = 0;
         let ends = chunks
             .iter()
             .map(|chunk| {
-                end = chunk.items().len().saturating_add(end);
+                end += chunk.items().len();
                 end
             })
             .collect();
@@ -161,12 +165,17 @@ impl<P: ChunkPart> ChunkedVector<P> {
 
     /// The item at `index` across the chunks, or `None` at or past
     /// [`len`](Self::len). Finds the chunk by binary search.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "`ends` is as long as `chunks`, and every end before `chunk` is at most `index`"
+    )]
     pub fn get(&self, index: usize) -> Option<&P::Item> {
         // The first chunk whose items reach past `index` holds it.
         let chunk = self.ends.partition_point(|&end| end <= index);
-        let begin = self.ends.get(..chunk)?.last().copied().unwrap_or(0);
         let items = self.chunks.get(chunk)?.items();
-        items.get(index.checked_sub(begin)?)
+        let chunk_begin = if chunk == 0 { 0 } else { self.ends[chunk - 1] };
+        items.get(index - chunk_begin)
     }
 
     /// The items of every chunk, in order.
@@ -241,10 +250,14 @@ pub struct ChunkedIter<'a, P: ChunkPart> {
 impl<'a, P: ChunkPart> Iterator for ChunkedIter<'a, P> {
     type Item = &'a P::Item;
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`remaining` counts the items left"
+    )]
     fn next(&mut self) -> Option<&'a P::Item> {
         loop {
             if let Some(item) = self.current.next() {
-                self.remaining = self.remaining.saturating_sub(1);
+                self.remaining -= 1;
                 return Some(item);
             }
             let (chunk, rest) = self.rest.split_first()?;
@@ -280,10 +293,14 @@ pub struct ChunkedIntoIter<P: ChunkPart> {
 impl<P: ChunkPart> Iterator for ChunkedIntoIter<P> {
     type Item = P::Item;
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`remaining` counts the items left"
+    )]
     fn next(&mut self) -> Option<P::Item> {
         loop {
             if let Some(item) = self.current.next() {
-                self.remaining = self.remaining.saturating_sub(1);
+                self.remaining -= 1;
                 return Some(item);
             }
             self.current = self.rest.next()?.into_items().into_iter();
@@ -426,7 +443,6 @@ pub struct ChunkRunAssembler<K, P> {
 /// A run with chunks still outstanding: a part per index, empty until its
 /// chunk arrives, and which of them have.
 struct Pending<P> {
-    count: u32,
     parts: Vec<P>,
     received: Vec<bool>,
     remaining: u32,
@@ -435,13 +451,20 @@ struct Pending<P> {
 impl<P: Default> Pending<P> {
     fn new(count: u32) -> Self {
         Self {
-            count,
             parts: std::iter::repeat_with(P::default)
                 .take(count as usize)
                 .collect(),
             received: vec![false; count as usize],
             remaining: count,
         }
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "`received` is built from a u32 count"
+    )]
+    fn count(&self) -> u32 {
+        self.received.len() as u32
     }
 }
 
@@ -483,13 +506,10 @@ impl<K: Ord, P: ChunkPart> ChunkRunAssembler<K, P> {
         }
         let slot = index as usize;
 
-        // The lock protects a map of plain values and nothing below can
-        // panic while it is held, so a poisoned lock still guards a
-        // consistent map.
         let mut pending = lock(&self.pending);
         let mut run = match pending.entry(key) {
             Entry::Occupied(run) => {
-                let expected = run.get().count;
+                let expected = run.get().count();
                 if expected != count {
                     return Err(ChunkRunError::CountMismatch { position, expected });
                 }

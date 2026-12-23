@@ -3,6 +3,7 @@
 use std::cell::UnsafeCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::panic::AssertUnwindSafe;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -42,7 +43,7 @@ struct BufferCache {
 
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "`bytes` is the capacity of `buffers`, at most MAX_POOLED_BYTES"
+    reason = "each sum is of the capacities of live buffers, and `bytes` stays within MAX_POOLED_BYTES"
 )]
 impl BufferCache {
     fn take(&mut self) -> Vec<u8> {
@@ -175,13 +176,14 @@ pub(crate) struct Writer {
 }
 
 impl std::fmt::Debug for Writer {
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "counts of records in memory"
+    )]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let state = lock(&self.state);
         f.debug_struct("Writer")
-            .field(
-                "queued",
-                &state.queue.len().saturating_add(state.batch.len()),
-            )
+            .field("queued", &(state.queue.len() + state.batch.len()))
             .field("queued_bytes", &state.queued_bytes)
             .field("draining", &state.draining)
             .field("closed", &state.closed)
@@ -230,6 +232,14 @@ impl Writer {
     }
 
     /// Append in wire order and claim the drainer under the same lock.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "both counts sum the sizes of buffers in memory"
+    )]
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the lock is last used right before it is released"
+    )]
     fn enqueue(&self, msg: Vec<u8>, call: bool) -> io::Result<bool> {
         let mut state = lock(&self.state);
         if state.closed {
@@ -246,17 +256,20 @@ impl Writer {
                 "output backlog refuses new calls",
             ));
         }
-        state.buffered_bytes = state.buffered_bytes.saturating_add(msg.capacity());
-        state.queued_bytes = state.queued_bytes.saturating_add(msg.len());
+        state.buffered_bytes += msg.capacity();
+        state.queued_bytes += msg.len();
         state.queue.push_back(msg);
-        let claimed = !state.draining
+        if !state.draining
             && ((call && !state.reader_active)
                 || state.queued_bytes >= FLUSH_BYTES
                 || state.queue.len() >= MAX_BATCH
-                || state.reader_waiting);
-        state.draining |= claimed;
-        drop(state);
-        Ok(claimed)
+                || state.reader_waiting)
+        {
+            state.draining = true;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
 
     pub(crate) fn reader_active(&self) {
@@ -318,6 +331,10 @@ impl Writer {
         clippy::arithmetic_side_effects,
         reason = "`off` stays below the front record's length, and `buffered_bytes` \
                   counts every record until it is retired"
+    )]
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the lock is last used right before it is released"
     )]
     fn drain_pass(&self) -> Drain {
         // Take the active batch and recycling storage together. This task
@@ -385,7 +402,6 @@ impl Writer {
                     state.batch = batch;
                     state.batch_off = off;
                     state.spent = spent;
-                    drop(state);
                     return Drain::WouldBlock;
                 }
             }
@@ -476,6 +492,11 @@ fn closed_error() -> io::Error {
 ///
 /// Used by both the client call path and the server response path.
 #[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "the record starts with its 4-byte mark, and a slice is at most isize::MAX bytes"
+)]
 pub(crate) fn frame_rpc_record(
     buf: Vec<u8>,
     header: &rpc_msg::rpc_msg,
@@ -483,29 +504,26 @@ pub(crate) fn frame_rpc_record(
 ) -> Result<Vec<u8>, ()> {
     let mut writer = xdrs::txs::buf_writer::BufWriter::from(buf);
     writer.clear();
-    writer.reserve(XDR_HEADER_ESTIMATE.saturating_add(payload.len()));
+    writer.reserve(XDR_HEADER_ESTIMATE + payload.len());
 
     // Placeholder for record length (patched below).
     xdrs::write_xdr(&0u32, &mut writer).map_err(drop)?;
     xdrs::write_xdr(header, &mut writer).map_err(drop)?;
 
-    let mark = record_mark(writer.len().saturating_add(payload.len()))?;
-    let mut record = Vec::from(writer);
-    *record.first_chunk_mut().ok_or(())? = mark.to_be_bytes();
-    record.extend_from_slice(payload);
-    Ok(record)
-}
-
-/// The mark that starts a single-part record of `record_len` bytes, itself
-/// included. Fails when the rest is too long for its 31-bit length.
-#[inline]
-fn record_mark(record_len: usize) -> Result<u32, ()> {
-    let body_len = record_len.checked_sub(4).ok_or(())?;
-    u32::try_from(body_len)
-        .ok()
+    let header_len = writer.len() - 4;
+    let total_len = header_len
+        .checked_add(payload.len())
+        .and_then(|sum| u32::try_from(sum).ok())
         .filter(|&len| len <= 0x7FFF_FFFF)
-        .map(|len| len | 0x8000_0000)
-        .ok_or(())
+        .ok_or(())?;
+
+    let msg_len: u32 = total_len | 0x8000_0000;
+    {
+        let bytes: &mut Vec<u8> = writer.as_mut();
+        bytes[..4].copy_from_slice(&msg_len.to_be_bytes());
+        bytes.extend_from_slice(payload);
+    }
+    Ok(Vec::from(writer))
 }
 
 /// Frame an outgoing call in place.
@@ -516,6 +534,11 @@ fn record_mark(record_len: usize) -> Result<u32, ()> {
 /// copied nor moved. Fails only when the record would exceed the 31-bit
 /// record-mark length.
 #[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "a CallBuf holds at least PREFIX_LEN bytes"
+)]
 pub(crate) fn frame_call(
     call: CallBuf,
     xid: u32,
@@ -526,8 +549,15 @@ pub(crate) fn frame_call(
     const { assert!(CallBuf::PREFIX_LEN == 4 + 4 * CALL_HEADER_WORDS) };
 
     let mut record = call.into_vec();
+    let body_len = record.len() - 4;
+    let msg_len = u32::try_from(body_len)
+        .ok()
+        .filter(|&len| len <= 0x7FFF_FFFF)
+        .ok_or(())?
+        | 0x8000_0000;
+
     let words: [u32; 1 + CALL_HEADER_WORDS] = [
-        record_mark(record.len())?,
+        msg_len,
         xid,
         rpc_msg::msg_type::CALL.0 as u32,
         RPC_VERSION,
@@ -539,10 +569,7 @@ pub(crate) fn frame_call(
         rpc_msg::auth_flavor::AUTH_NONE.0 as u32, // verf.flavor
         0,                                        // verf.body length
     ];
-    let prefix = record
-        .first_chunk_mut::<{ CallBuf::PREFIX_LEN }>()
-        .ok_or(())?;
-    for (slot, word) in prefix.chunks_exact_mut(4).zip(words) {
+    for (slot, word) in record[..CallBuf::PREFIX_LEN].chunks_exact_mut(4).zip(words) {
         slot.copy_from_slice(&word.to_be_bytes());
     }
     Ok(record)
@@ -801,15 +828,19 @@ impl ConnectionState {
         }
     }
 
-    pub(crate) fn poison(&mut self) -> usize {
+    /// Fail every pending call. Pass what this returns to [`wake_all`] once
+    /// the lock is released, or their callers stay parked.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`faf_count` counts entries of a map"
+    )]
+    fn poison(&mut self) -> (usize, Vec<Waker>) {
         self.poisoned = true;
         let mut faf_count = 0usize;
-        // Finish every call before waking any, so a panicking waker cannot
-        // leave a later caller waiting for `done` forever.
         let mut wakers = Vec::new();
         for (_xid, pending) in self.pending_requests.drain() {
             match pending {
-                Pending::FireAndForget => faf_count = faf_count.saturating_add(1),
+                Pending::FireAndForget => faf_count += 1,
                 // SAFETY: draining the entry under the lock makes this its finisher.
                 Pending::Call(slot) => unsafe {
                     wakers.extend(slot.as_ref().take_waker());
@@ -817,14 +848,41 @@ impl ConnectionState {
                 },
             }
         }
-        wakers.into_iter().for_each(Waker::wake);
-        faf_count
+        (faf_count, wakers)
     }
 }
 
 impl Drop for ConnectionState {
     fn drop(&mut self) {
-        self.poison();
+        let (_, wakers) = self.poison();
+        wake_all(wakers);
+    }
+}
+
+/// Poison the pending map `state`, failing and waking every call on it.
+/// Returns the number of fire-and-forget calls it held.
+pub(crate) fn poison_calls(state: &StdMutex<ConnectionState>) -> usize {
+    let (faf_count, wakers) = lock(state).poison();
+    wake_all(wakers);
+    faf_count
+}
+
+/// Wake every caller, even when one's waker panics.
+fn wake_all(wakers: Vec<Waker>) {
+    for waker in wakers {
+        if let Err(panic) = std::panic::catch_unwind(AssertUnwindSafe(|| waker.wake())) {
+            tracing::error!("a caller's waker panicked");
+            discard_panic(panic);
+        }
+    }
+}
+
+/// Drop a caught panic payload without letting its own destructor unwind;
+/// a payload that panics on drop is leaked instead.
+pub(crate) fn discard_panic(panic: Box<dyn std::any::Any + Send>) {
+    if let Err(drop_panic) = std::panic::catch_unwind(AssertUnwindSafe(|| drop(panic))) {
+        tracing::error!("panic payload destructor panicked");
+        Box::leak(drop_panic);
     }
 }
 
@@ -904,7 +962,7 @@ impl ConnectionHandle {
         self.poisoned.store(true, Ordering::Relaxed);
         // Fail all pending requests. Wakes callers parked in poll_fn,
         // which will see the entry removed and return Err(SystemError).
-        let faf_count = lock(&self.connection_state).poison();
+        let faf_count = poison_calls(&self.connection_state);
         if faf_count > 0 {
             let _ = self
                 .pending_count
@@ -1040,7 +1098,7 @@ impl ConnectionHandle {
                 }
                 return Err(RpcError::SystemError);
             }
-            pending.wait(xid).await
+            pending.wait().await
         }
         .instrument(span)
         .await
@@ -1193,9 +1251,12 @@ impl<'a> PendingCall<'a> {
         Ok(xid)
     }
 
-    /// Wait for the outcome of the call [`register`](Self::register) gave
-    /// `xid`.
-    pub(crate) async fn wait(&mut self, xid: u32) -> Result<(), RpcError> {
+    #[expect(
+        clippy::expect_used,
+        reason = "callers register first, and whoever sets `done` stores the outcome before it"
+    )]
+    pub(crate) async fn wait(&mut self) -> Result<(), RpcError> {
+        let xid = self.xid.expect("registered");
         // The first poll is the one that registered the waker.
         let mut fresh = true;
         std::future::poll_fn(|cx| {
@@ -1224,12 +1285,7 @@ impl<'a> PendingCall<'a> {
         self.pending_count.fetch_sub(1, Ordering::Relaxed);
         // SAFETY: `done` was observed, so the outcome is published and no
         // one else touches the slot.
-        let outcome = unsafe { (*self.slot.outcome.get()).take() };
-        #[expect(
-            clippy::expect_used,
-            reason = "whoever sets `done` stores the outcome first"
-        )]
-        match outcome.expect("finished call has an outcome") {
+        match unsafe { (*self.slot.outcome.get()).take() }.expect("finished call has an outcome") {
             Ok(result) => result,
             Err(panic) => std::panic::resume_unwind(panic),
         }
@@ -2036,23 +2092,6 @@ mod tests {
     }
 
     #[test]
-    fn panicking_wake_during_poison_still_finishes_every_call() {
-        let mut state = ConnectionState::new();
-        let mut decode = |_: &[u8]| Ok(());
-        let mut decode2 = |_: &[u8]| Ok(());
-        // SAFETY: the decoders outlive the slots.
-        let slots = unsafe { [CallSlot::new(&mut decode), CallSlot::new(&mut decode2)] };
-        for slot in &slots {
-            state.register_call(NonNull::from(slot)).unwrap();
-            // SAFETY: no lock to contend with in this test.
-            unsafe { *slot.waker.get() = Some(panicking_waker()) };
-        }
-        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.poison()));
-        assert!(poisoned.is_err());
-        assert!(slots.iter().all(CallSlot::is_done));
-    }
-
-    #[test]
     fn test_poison_wakes_waiters() {
         let mut state = ConnectionState::new();
         let mut decode = |_: &[u8]| Ok(());
@@ -2062,7 +2101,8 @@ mod tests {
         // SAFETY: no lock to contend with in this test.
         unsafe { *slot.waker.get() = Some(std::task::Waker::noop().clone()) };
 
-        state.poison();
+        let (_, wakers) = state.poison();
+        assert_eq!(wakers.len(), 1);
         assert!(state.pending_requests.is_empty());
         assert!(state.poisoned);
         assert!(slot.is_done());
@@ -2143,7 +2183,7 @@ mod tests {
         let _faf_xid1 = state.register_fire_and_forget().unwrap();
         let _faf_xid2 = state.register_fire_and_forget().unwrap();
 
-        let faf_count = state.poison();
+        let (faf_count, _) = state.poison();
         assert_eq!(faf_count, 2, "expected 2 fire-and-forget entries");
         assert!(state.pending_requests.is_empty());
     }

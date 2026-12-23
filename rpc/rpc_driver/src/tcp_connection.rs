@@ -116,23 +116,27 @@ impl ReadHalf {
         Self::new(read_half, 1 << 20, 4096)
     }
 
-    /// The unconsumed bytes in the read buffer.
+    /// Number of unconsumed bytes in the read buffer.
     #[inline]
     #[expect(
-        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
         reason = "`pos` never passes the end of `buf`"
     )]
-    fn unread(&self) -> &[u8] {
-        &self.buf[self.pos..]
+    fn buffered(&self) -> usize {
+        self.buf.len() - self.pos
     }
 
     /// Make room for `need` bytes of record in `buf[pos..]`: compact if the
     /// unconsumed data cannot be extended in place, grow if the whole buffer
     /// is too small. Growth only reserves capacity, so a record's pages are
     /// not touched until its bytes arrive.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "a Vec's length is at most its capacity"
+    )]
     fn make_room(&mut self, need: usize) {
-        let more = need.saturating_sub(self.unread().len());
-        if self.pos > 0 && self.buf.spare_capacity_mut().len() < more {
+        let more = need.saturating_sub(self.buffered());
+        if self.pos > 0 && self.buf.capacity() - self.buf.len() < more {
             self.buf.drain(..self.pos);
             self.pos = 0;
         }
@@ -144,7 +148,7 @@ impl ReadHalf {
     /// from the socket until we have enough.
     async fn fill(&mut self, need: usize) -> Result<(), std::io::Error> {
         self.make_room(need);
-        while self.unread().len() < need {
+        while self.buffered() < need {
             if self.read_half.read_buf(&mut self.buf).await? == 0 {
                 return Err(eof());
             }
@@ -156,7 +160,7 @@ impl ReadHalf {
     /// the socket has no more data right now.
     fn try_fill(&mut self, need: usize) -> Result<bool, std::io::Error> {
         self.make_room(need);
-        while self.unread().len() < need {
+        while self.buffered() < need {
             match self.read_half.try_read_buf(&mut self.buf) {
                 Ok(0) => return Err(eof()),
                 Ok(_) => {}
@@ -167,58 +171,61 @@ impl ReadHalf {
         Ok(true)
     }
 
-    /// What the unconsumed bytes hold.
-    fn buffered(&self) -> Buffered {
-        let unread = self.unread();
-        let Some(mark) = unread.first_chunk() else {
-            return Buffered::Partial(MARK_LEN);
-        };
-        let header = u32::from_be_bytes(*mark);
-        let size = header & 0x7FFF_FFFF;
-        if header & 0x8000_0000 == 0 {
-            tracing::warn!(header, "multi-part messages unsupported");
-            return Buffered::Invalid;
-        }
-        if size > self.max_message_size {
-            tracing::warn!(header, "message size too large");
-            return Buffered::Invalid;
-        }
-        let len = (size as usize).saturating_add(MARK_LEN);
-        if unread.len() < len {
-            Buffered::Partial(len)
-        } else {
-            Buffered::Record(len)
-        }
-    }
-
-    /// Consume the [`Buffered::Record`] of `len` bytes at `pos`, returning
-    /// its body.
+    /// Validate the record mark at `pos`; `Some(size)` is the body length of
+    /// a single-fragment record within the size limit.
     #[expect(
         clippy::arithmetic_side_effects,
         clippy::indexing_slicing,
-        reason = "`buffered` found `len` bytes past `pos`, mark included"
+        clippy::unwrap_used,
+        reason = "callers first buffer the 4-byte mark"
     )]
-    fn take_record(&mut self, len: usize) -> &[u8] {
-        let start = self.pos;
-        self.pos += len;
-        &self.buf[start + MARK_LEN..self.pos]
+    fn record_size(&self) -> Option<usize> {
+        let header = u32::from_be_bytes(self.buf[self.pos..self.pos + 4].try_into().unwrap());
+        let size = header & 0x7FFF_FFFF;
+        if header & 0x8000_0000 == 0 {
+            tracing::warn!(header, "multi-part messages unsupported");
+            return None;
+        }
+        if size > self.max_message_size {
+            tracing::warn!(header, "message size too large");
+            return None;
+        }
+        Some(size as usize)
+    }
+
+    /// Consume the record whose `size`-byte body follows the mark at `pos`.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "callers first buffer the mark and the `size` bytes after it"
+    )]
+    fn take_record(&mut self, size: usize) -> &[u8] {
+        let start = self.pos + 4;
+        self.pos = start + size;
+        &self.buf[start..self.pos]
     }
 
     /// Read a single RPC record from the connection.
     ///
     /// Returns `None` if the record is too large or requests a multi-part message.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`size` fits in the mark's 31 bits"
+    )]
     pub async fn read_record(&mut self) -> Result<Option<&[u8]>, std::io::Error> {
-        // Keep the mark until the whole record is buffered. Besides avoiding
+        // Read the 4-byte record header.
+        self.fill(4).await?;
+        let Some(size) = self.record_size() else {
+            return Ok(None);
+        };
+        // Keep the header until the whole record is buffered. Besides avoiding
         // a second allocation/copy for split records, fill reads ahead into any
         // spare capacity. Its progress lives in self, so cancelling this future
-        // never loses a partial mark or body.
-        loop {
-            match self.buffered() {
-                Buffered::Record(len) => return Ok(Some(self.take_record(len))),
-                Buffered::Partial(need) => self.fill(need).await?,
-                Buffered::Invalid => return Ok(None),
-            }
+        // never loses a partial header or body.
+        if self.buffered() < size + 4 {
+            self.fill(size + 4).await?;
         }
+        Ok(Some(self.take_record(size)))
     }
 
     /// Read a single RPC record if one is already available or can be read
@@ -227,18 +234,21 @@ impl ReadHalf {
     /// `WouldBlock` means the socket has no more data right now; the caller
     /// should await [`readable`](Self::readable) and try again. Buffered
     /// partial records are kept, so this never loses input.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`size` fits in the mark's 31 bits"
+    )]
     pub fn try_read_record(&mut self) -> Result<TryRecord<'_>, std::io::Error> {
-        loop {
-            match self.buffered() {
-                Buffered::Record(len) => return Ok(TryRecord::Ready(self.take_record(len))),
-                Buffered::Partial(need) => {
-                    if !self.try_fill(need)? {
-                        return Ok(TryRecord::WouldBlock);
-                    }
-                }
-                Buffered::Invalid => return Ok(TryRecord::Invalid),
-            }
+        if !self.try_fill(4)? {
+            return Ok(TryRecord::WouldBlock);
         }
+        let Some(size) = self.record_size() else {
+            return Ok(TryRecord::Invalid);
+        };
+        if self.buffered() < size + 4 && !self.try_fill(size + 4)? {
+            return Ok(TryRecord::WouldBlock);
+        }
+        Ok(TryRecord::Ready(self.take_record(size)))
     }
 
     /// Wait until the socket may have data for
@@ -246,19 +256,6 @@ impl ReadHalf {
     pub async fn readable(&self) -> Result<(), std::io::Error> {
         self.read_half.readable().await
     }
-}
-
-/// Length of the mark before each record.
-const MARK_LEN: usize = 4;
-
-/// What a [`ReadHalf`]'s unconsumed bytes hold. Lengths include the mark.
-enum Buffered {
-    /// A whole record of this length.
-    Record(usize),
-    /// The start of a record, or of its mark, of this length.
-    Partial(usize),
-    /// A record mark that is multi-part or over the size limit.
-    Invalid,
 }
 
 /// Outcome of [`ReadHalf::try_read_record`].

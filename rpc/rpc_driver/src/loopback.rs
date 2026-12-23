@@ -66,9 +66,10 @@ use tokio::sync::Notify;
 
 use crate::{
     CallBuf, ProgVers, RpcError, RpcResponse, RpcSender, ServiceMap,
-    connection::{CallSlot, ConnectionState, PendingCall, deliver_reply},
+    connection::{
+        CallSlot, ConnectionState, PendingCall, deliver_reply, discard_panic, poison_calls,
+    },
     context::with_peer,
-    sync::lock,
     tasks::dispatch::CatchUnwind,
 };
 
@@ -194,7 +195,7 @@ impl LoopbackLink {
     pub fn poison(&self) {
         self.inner.poisoned.store(true, Ordering::SeqCst);
         for end in [&self.inner.a, &self.inner.b] {
-            lock(&end.state).poison();
+            poison_calls(&end.state);
         }
         self.inner.poison.notify_waiters();
     }
@@ -210,33 +211,29 @@ type HandlerFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, RpcError>> 
 /// Drops the handler under a panic guard, so a destructor that panics
 /// cannot unwind into a caller whose call was poisoned. Panics while
 /// polling are the outer [`CatchUnwind`]'s to catch.
-struct GuardDrop<'a>(HandlerFuture<'a>);
+struct GuardDrop<'a>(Option<HandlerFuture<'a>>);
 
 impl Future for GuardDrop<'_> {
     type Output = Result<Vec<u8>, RpcError>;
 
+    #[expect(clippy::expect_used, reason = "only `drop` takes the handler")]
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        self.0.as_mut().poll(cx)
+        self.0
+            .as_mut()
+            .expect("polled after drop")
+            .as_mut()
+            .poll(cx)
     }
 }
 
 impl Drop for GuardDrop<'_> {
     fn drop(&mut self) {
-        // A box of a zero-sized future, so this does not allocate.
-        let handler = std::mem::replace(&mut self.0, Box::pin(std::future::pending()));
-        if let Err(panic) = std::panic::catch_unwind(AssertUnwindSafe(|| drop(handler))) {
+        if let Some(handler) = self.0.take()
+            && let Err(panic) = std::panic::catch_unwind(AssertUnwindSafe(|| drop(handler)))
+        {
             tracing::error!("handler destructor panicked");
             discard_panic(panic);
         }
-    }
-}
-
-/// Drop a caught panic payload without letting its own destructor unwind;
-/// a payload that panics on drop is leaked instead.
-fn discard_panic(panic: Box<dyn std::any::Any + Send>) {
-    if let Err(drop_panic) = std::panic::catch_unwind(AssertUnwindSafe(|| drop(panic))) {
-        tracing::error!("panic payload destructor panicked");
-        Box::leak(drop_panic);
     }
 }
 
@@ -262,7 +259,6 @@ pub struct LoopbackSender {
 }
 
 impl LoopbackSender {
-    /// The end this sender's calls go to.
     fn end(&self) -> &End {
         self.inner.end(self.to)
     }
@@ -327,7 +323,7 @@ impl LoopbackSender {
                 .services
                 .dispatch(2, progvers, proc, call.payload()),
         );
-        match CatchUnwind(GuardDrop(Box::pin(handler))).await {
+        match CatchUnwind(GuardDrop(Some(Box::pin(handler)))).await {
             Ok(result) => result,
             Err(panic) => {
                 tracing::error!(
@@ -414,12 +410,12 @@ impl RpcSender for LoopbackSender {
         call: CallBuf,
         decode: &mut (dyn for<'reply> FnMut(&'reply [u8]) -> Result<(), RpcError> + Send),
     ) -> Result<(), RpcError> {
-        let calls = self.end();
+        let end = self.end();
         // SAFETY: forwarded from the caller's contract.
         let slot = unsafe { CallSlot::new(decode) };
         // Declared after `slot`, so it drops (and waits out a running
         // decoder) before the slot does.
-        let mut pending = PendingCall::new(&calls.state, &calls.pending, &slot);
+        let mut pending = PendingCall::new(&end.state, &end.pending, &slot);
         let xid = std::future::poll_fn(|cx| Poll::Ready(pending.register(cx.waker()))).await?;
         // Declared after `pending`, so dropping the call aborts its handler
         // before withdrawing it.
@@ -427,7 +423,7 @@ impl RpcSender for LoopbackSender {
             let sender = self.clone();
             async move { sender.answer(xid, progvers, proc, call).await }
         }));
-        pending.wait(xid).await
+        pending.wait().await
     }
 
     /// Returns as soon as the call is queued; the handler runs one leg of
