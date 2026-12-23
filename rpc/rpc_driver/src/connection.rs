@@ -731,9 +731,7 @@ pub(crate) fn deliver_reply(
             let waker = unsafe { slot.as_ref().take_waker() };
             drop(state);
             unsafe { finish_call(slot, reply) };
-            if let Some(waker) = waker {
-                waker.wake();
-            }
+            wake_all(waker);
             Some(false)
         }
         Some(Pending::FireAndForget) => Some(true),
@@ -868,7 +866,7 @@ pub(crate) fn poison_calls(state: &StdMutex<ConnectionState>) -> usize {
 }
 
 /// Wake every caller, even when one's waker panics.
-fn wake_all(wakers: Vec<Waker>) {
+fn wake_all(wakers: impl IntoIterator<Item = Waker>) {
     for waker in wakers {
         if let Err(panic) = std::panic::catch_unwind(AssertUnwindSafe(|| waker.wake())) {
             tracing::error!("a caller's waker panicked");

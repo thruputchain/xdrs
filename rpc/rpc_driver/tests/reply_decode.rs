@@ -293,6 +293,33 @@ async fn poisoning_wakes_every_call_past_a_waker_panic() {
     server.abort();
 }
 
+#[tokio::test]
+async fn a_waker_panic_on_a_reply_leaves_the_connection_usable() {
+    let (client, entered, release, server) = setup().await;
+    let mut panicking = Box::pin(client.send_call(PROG, 1, request(&client)));
+    let waker = waker_that_panics_on_wake();
+    assert!(
+        panicking
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(&waker))
+            .is_pending()
+    );
+    entered.notified().await;
+    release.notify_one();
+
+    let reply = tokio::time::timeout(
+        Duration::from_secs(5),
+        client.send_call(PROG, 0, request(&client)),
+    )
+    .await
+    .expect("the connection still answers")
+    .unwrap();
+    assert_eq!(&*reply, b"reply");
+    assert_eq!(&*panicking.await.unwrap(), b"reply");
+    client.poison().await;
+    server.abort();
+}
+
 struct DropFlag(Arc<AtomicUsize>);
 impl Drop for DropFlag {
     fn drop(&mut self) {
