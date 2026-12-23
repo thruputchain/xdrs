@@ -81,10 +81,6 @@ macro_rules! seq {
     };
 }
 
-/// How deep namespaces and inline structs and unions may nest, so that a
-/// file cannot overflow the stack.
-const MAX_DEPTH: usize = 32;
-
 /// Parsing stops at the first syntax error, which has been recorded.
 struct Stop;
 
@@ -96,19 +92,27 @@ pub(crate) struct Parser<'s, 'd> {
     pos: usize,
     /// `%` lines read but not yet placed in the tree.
     literals: String,
-    /// How many more levels may nest here, of [`MAX_DEPTH`].
+    /// [`ParseOptions::max_depth`](crate::ParseOptions::max_depth).
+    max_depth: usize,
+    /// How many more levels may nest here.
     depth_left: usize,
     diags: &'d mut Vec<Diagnostic>,
 }
 
 impl<'s, 'd> Parser<'s, 'd> {
-    pub(crate) fn new(src: &'s str, tokens: Vec<Token>, diags: &'d mut Vec<Diagnostic>) -> Self {
+    pub(crate) fn new(
+        src: &'s str,
+        tokens: Vec<Token>,
+        max_depth: usize,
+        diags: &'d mut Vec<Diagnostic>,
+    ) -> Self {
         Self {
             src,
             tokens,
             pos: 0,
             literals: String::new(),
-            depth_left: MAX_DEPTH,
+            max_depth,
+            depth_left: max_depth,
             diags,
         }
     }
@@ -215,7 +219,7 @@ impl<'s, 'd> Parser<'s, 'd> {
         let outer = self.depth_left;
         let Some(left) = outer.checked_sub(1) else {
             let span = self.peek().span;
-            let message = format!("nested more than {MAX_DEPTH} levels deep");
+            let message = format!("nested more than {} levels deep", self.max_depth);
             self.diags.push(Diagnostic::error(span, message));
             return Err(Stop);
         };

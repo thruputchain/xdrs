@@ -9,9 +9,9 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use xdr_codegen::NAME;
 use xdr_codegen::diag::{LineIndex, Severity};
 use xdr_codegen::rust::Options;
+use xdr_codegen::{NAME, ParseOptions};
 
 const USAGE: &str = concat!(
     "usage: ",
@@ -24,6 +24,8 @@ const USAGE: &str = concat!(
   --rust                      generate Rust (the default and only output)
   -o FILE                     write to FILE (`-` for standard output);
                               by default, file.rs in the current directory
+  --max-depth N               let namespaces and inline structs and unions
+                              nest N deep (default 128)
   --recursive_type TYPE       box TYPE wherever it appears
   --rust-feature FEATURE      treat FEATURE as on, instead of gating on it
   --rust-no-feature FEATURE   treat FEATURE as off, leaving out what it gates
@@ -49,6 +51,7 @@ fn usage_error(message: &str) -> String {
 /// Fails with a message for `main` to print, or with an empty one when the
 /// diagnostics have already been printed.
 fn run() -> Result<(), String> {
+    let mut parse_options = ParseOptions::default();
     let mut options = Options::default();
     let mut strict = false;
     let mut output: Option<PathBuf> = None;
@@ -76,6 +79,11 @@ fn run() -> Result<(), String> {
             }
             "--strict" => strict = true,
             "--rust" => {}
+            "--max-depth" => {
+                parse_options.max_depth = value(text)?
+                    .parse()
+                    .map_err(|_| usage_error(&format!("{text} needs a number")))?;
+            }
             "--recursive_type" => {
                 options.recursive_types.insert(value(text)?);
             }
@@ -116,7 +124,7 @@ fn run() -> Result<(), String> {
         }
     };
 
-    let parsed = xdr_codegen::parse(&src).map_err(|diags| {
+    let parsed = xdr_codegen::parse_with(&src, &parse_options).map_err(|diags| {
         report(&diags);
         String::new()
     })?;

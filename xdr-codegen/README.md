@@ -46,6 +46,8 @@ thruput-xdr-codegen [OPTIONS] [-o FILE] file.x
   --rust                      generate Rust (the default and only output)
   -o FILE                     write to FILE (`-` for standard output);
                               by default, file.rs in the current directory
+  --max-depth N               let namespaces and inline structs and unions
+                              nest N deep (default 128)
   --recursive_type TYPE       box TYPE wherever it appears
   --rust-feature FEATURE      treat FEATURE as on, instead of gating on it
   --rust-no-feature FEATURE   treat FEATURE as off, leaving out what it gates
@@ -81,6 +83,17 @@ packaged from. `--version` prints the same.
 the diagnostics if there was an error. `xdr_codegen::rust::generate(&spec,
 &options)` turns the tree into the text of a Rust module. `xdr_codegen::diag`
 formats diagnostics with line and column.
+
+`xdr_codegen::parse_with` takes `ParseOptions`, so a `build.rs` can change
+how deep a file may nest:
+
+```rust
+let options = xdr_codegen::ParseOptions { max_depth: 256 };
+let parsed = xdr_codegen::parse_with(&src, &options);
+```
+
+A level takes up to 16 KiB of stack in an unoptimized build, which a
+`build.rs` usually is.
 
 ## Formatting `.x` files
 
@@ -150,7 +163,8 @@ The full grammar, in EBNF, is in the module docs of `src/parser.rs`.
 - Every arm of a union has at least one `case` or `default` label.
 - Type names must be unique across the file, namespaces included.
   Duplicate `const` names are allowed, as in x23c.
-- Namespaces and inline structs and unions nest at most 32 deep.
+- Namespaces and inline structs and unions nest at most 128 deep, or as
+  deep as `--max-depth` says.
 
 ### Lexing
 

@@ -438,23 +438,38 @@ fn syntax_errors() {
     );
 }
 
+/// A struct with `depth` levels of inline structs in it.
+fn nested_structs(depth: usize) -> String {
+    let (open, close) = ("struct { ".repeat(depth), "} b; ".repeat(depth));
+    format!("struct S {{\n{open}int a; {close}}};\n")
+}
+
 #[test]
 fn nesting_too_deep_is_an_error() {
-    let types = |depth| {
-        let (open, close) = ("struct { ".repeat(depth), "} b; ".repeat(depth));
-        format!("struct S {{\n{open}int a; {close}}};\n")
-    };
     let namespaces = |depth| "namespace n {\n".repeat(depth) + &"}\n".repeat(depth);
-    parse(&types(32));
-    parse(&namespaces(32));
+    parse(&nested_structs(128));
+    parse(&namespaces(128));
     assert_eq!(
-        errors(&types(10_000)),
-        "t.x:2:296: error: nested more than 32 levels deep\n",
+        errors(&nested_structs(10_000)),
+        "t.x:2:1160: error: nested more than 128 levels deep\n",
     );
     assert_eq!(
         errors(&namespaces(10_000)),
-        "t.x:34:1: error: nested more than 32 levels deep\n",
+        "t.x:130:1: error: nested more than 128 levels deep\n",
     );
+}
+
+#[test]
+fn max_depth_sets_how_deep_a_file_may_nest() {
+    let parse = |depth| {
+        let options = xdr_codegen::ParseOptions { max_depth: 2 };
+        xdr_codegen::parse_with(&nested_structs(depth), &options)
+    };
+    assert!(parse(2).is_ok());
+    let [error] = &parse(3).unwrap_err()[..] else {
+        panic!("one error");
+    };
+    assert_eq!(error.message, "nested more than 2 levels deep");
 }
 
 #[test]
