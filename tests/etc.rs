@@ -22,14 +22,14 @@ fn infallible_on_the_wire_is_an_error() {
     let txs = &hex!("00000001");
     assert!(matches!(
         xdrs::txs::decode::<Result<u32, Infallible>>(txs),
-        Err(InvalidEncoding(_))
+        Err(InvalidEncoding(why)) if why.contains("no values")
     ));
     assert!(matches!(
         xdrs::txs::decode::<Option<Infallible>>(txs),
-        Err(InvalidEncoding(_))
+        Err(InvalidEncoding(why)) if why.contains("no values")
     ));
     assert!(matches!(
         xdrs::cxs::decode::<Result<u32, Infallible>>(&hex!("01")),
-        Err(InvalidEncoding(_))
+        Err(InvalidEncoding(why)) if why.contains("no values")
     ));
 }
