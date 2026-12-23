@@ -309,11 +309,9 @@ pub(crate) mod dispatch {
     fn discard_panic_payload(panic: Panic, xid: u32, context: &'static str) {
         if let Err(drop_panic) = std::panic::catch_unwind(AssertUnwindSafe(|| drop(panic))) {
             tracing::error!(xid, context, "panic payload destructor panicked");
-            #[expect(
-                clippy::mem_forget,
-                reason = "dropping a second malicious panic payload could unwind the connection task again"
-            )]
-            std::mem::forget(drop_panic);
+            // Dropping a second malicious panic payload could unwind the
+            // connection task again. Leak only on this pathological path.
+            Box::leak(drop_panic);
         }
     }
 

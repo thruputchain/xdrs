@@ -1,3 +1,4 @@
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -81,7 +82,7 @@ async fn setup_with_addr() -> (
         entered: entered.clone(),
         release: release.clone(),
     }));
-    let server = RpcServer::new(listener, services).start().await;
+    let server = RpcServer::new(listener, services).spawn();
     let client = Arc::new(thruput_rpc_driver::connect_client(&addr).await.unwrap());
     (client, entered, release, server, addr)
 }
@@ -178,23 +179,19 @@ async fn forgetting_the_owning_future_keeps_its_decoder_alive() {
     let (client, entered, release, server) = setup().await;
     let (decoded_tx, decoded_rx) = tokio::sync::oneshot::channel();
     let c = client.clone();
-    let mut call = Box::pin(async move {
+    // Never dropped: safe callers are allowed to leak the owning frame.
+    let mut call = ManuallyDrop::new(Box::pin(async move {
         call_decoded(&*c, PROG, 1, request(&c), move |b| {
             decoded_tx.send(b.len()).unwrap();
             Ok(())
         })
         .await
-    });
+    }));
     assert!(matches!(
         std::future::poll_fn(|cx| std::task::Poll::Ready(call.as_mut().poll(cx))).await,
         std::task::Poll::Pending
     ));
     entered.notified().await;
-    #[expect(
-        clippy::mem_forget,
-        reason = "safe callers are allowed to leak the owning frame"
-    )]
-    std::mem::forget(call);
     release.notify_one();
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(5), decoded_rx)

@@ -149,7 +149,7 @@ async fn start_server(service: Box<dyn RpcHandler>) -> std::net::SocketAddr {
     let mut services = ServiceMap::new();
     services.add_service(service);
     let server = RpcServer::new(listener, services);
-    server.start().await;
+    server.spawn();
     addr
 }
 
@@ -158,7 +158,7 @@ async fn start_server_with_config(config: ConnectionConfig) -> std::net::SocketA
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = RpcServer::new_with_config(listener, config);
-    server.start().await;
+    server.spawn();
     addr
 }
 

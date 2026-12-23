@@ -285,7 +285,7 @@ async fn start_server_with_config(
     let start = async move {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let server = RpcServer::new_with_config(listener, config).start().await;
+        let server = RpcServer::new_with_config(listener, config).spawn();
         (addr, server)
     };
     match SERVER_RUNTIME.get() {

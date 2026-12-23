@@ -6,7 +6,7 @@
 //! 1. **Add `tracing-subscriber` to your binary crate** (not the library).
 //!    `thruput_rpc_driver` emits spans/events via `tracing`; you choose the subscriber.
 //!
-//! 2. **Initialize the subscriber before `RpcServer::start()`** so that
+//! 2. **Initialize the subscriber before `RpcServer::spawn()`** so that
 //!    connection spans are captured from the first accept.
 //!
 //! 3. **Use `FmtSpan::CLOSE`** to see per-span timing (`time.busy` /
@@ -175,7 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let addr = listener.local_addr()?;
 
             let server = RpcServer::new_with_config(listener, config);
-            let _handle = server.start().await;
+            let _handle = server.spawn();
 
             Ok::<_, std::io::Error>(addr.to_string())
         })?);

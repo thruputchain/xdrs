@@ -95,7 +95,7 @@ async fn ready_handlers_take_the_inline_path() {
     let mut services = ServiceMap::new();
     services.add_service(Box::new(MixedService));
     let config = ConnectionConfig::new(None, services);
-    RpcServer::new_with_config(listener, config).start().await;
+    RpcServer::new_with_config(listener, config).spawn();
 
     let client = connect_client_with_config(&addr, ConnectionConfig::default())
         .await

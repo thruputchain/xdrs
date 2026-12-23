@@ -35,7 +35,7 @@ use tokio::net::TcpListener;
 let mut services = ServiceMap::new();
 services.add_service(Box::new(my_service));
 let listener = TcpListener::bind("0.0.0.0:111").await?;
-let _handle = RpcServer::new(listener, services).start().await;
+let _handle = RpcServer::new(listener, services).spawn();
 
 // Client
 let conn = connect_client(&addr).await?;

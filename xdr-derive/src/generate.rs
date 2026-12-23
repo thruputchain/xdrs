@@ -580,7 +580,7 @@ fn read_struct_in_place(
     Ok(quote! {
         // Allowed for the caller's benefit: downstream crates can't edit
         // generated code.
-        #[allow(unsafe_code, clippy::mem_forget)]
+        #[allow(unsafe_code)]
         #[cfg_attr(not(target_arch = "riscv32"), inline)]
         fn read_xdr_in_place<'__xdrs_s, __R: __xdrs::Reader<'_r>>(
             r: &mut __R,
@@ -596,7 +596,7 @@ fn read_struct_in_place(
             // written the value is fully initialized.
             unsafe {
                 #(#reads)*
-                #(::core::mem::forget(#guards);)*
+                #(let _ = ::core::mem::ManuallyDrop::new(#guards);)*
                 Ok(__xdrs_slot.assume_init())
             }
         }

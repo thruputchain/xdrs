@@ -44,7 +44,7 @@
 //! services.add_service(Box::new(MyService));
 //! let listener = tokio::net::TcpListener::bind("0.0.0.0:111").await?;
 //! let server = RpcServer::new(listener, services);
-//! server.start().await;
+//! server.spawn();
 //! # Ok(())
 //! # }
 //! ```

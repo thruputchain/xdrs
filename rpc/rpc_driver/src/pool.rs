@@ -2053,7 +2053,7 @@ mod tests {
         let mut services = ServiceMap::new();
         services.add_service(Box::new(EchoService));
         let server = RpcServer::new(listener, services);
-        server.start().await;
+        server.spawn();
         addr
     }
 
@@ -2064,7 +2064,7 @@ mod tests {
         let mut services = ServiceMap::new();
         services.add_service(Box::new(SlowEchoService { delay }));
         let server = RpcServer::new(listener, services);
-        server.start().await;
+        server.spawn();
         addr
     }
 
@@ -2089,7 +2089,7 @@ mod tests {
             release: release.clone(),
         }));
         let server = RpcServer::new(listener, services);
-        server.start().await;
+        server.spawn();
         (addr, started_rx, release)
     }
 
@@ -2122,7 +2122,7 @@ mod tests {
             calls: calls.clone(),
         }));
         let server = RpcServer::new(listener, services);
-        server.start().await;
+        server.spawn();
         (addr, blocked_started, blocked_release, calls)
     }
 
@@ -2141,7 +2141,7 @@ mod tests {
             let mut services = ServiceMap::new();
             services.add_service(Box::new(EchoService));
             let server = RpcServer::new(listener, services);
-            drop(server.start().await);
+            drop(server.spawn());
         });
         (addr, initial_connection_dropped)
     }
@@ -3554,7 +3554,7 @@ mod tests {
             release: release.clone(),
         }));
         let config = ConnectionConfig::new(None, services);
-        RpcServer::new_with_config(listener, config).start().await;
+        RpcServer::new_with_config(listener, config).spawn();
 
         let pool = Arc::new(MultiplexPool::connect(&addr, 2).await.unwrap());
         let mut calls = Vec::new();
@@ -3780,7 +3780,7 @@ mod tests {
             release: release.clone(),
         }));
         let config = ConnectionConfig::new(None, services);
-        RpcServer::new_with_config(listener, config).start().await;
+        RpcServer::new_with_config(listener, config).spawn();
 
         const CONNECTIONS: usize = 4;
         const CALLS: usize = 64;

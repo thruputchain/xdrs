@@ -429,25 +429,24 @@ struct GatedService {
     dropped: Arc<std::sync::atomic::AtomicBool>,
 }
 
-struct SetOnDrop(Arc<std::sync::atomic::AtomicBool>);
+/// Sets the flag when dropped, unless it was taken out first.
+struct SetOnDrop(Option<Arc<std::sync::atomic::AtomicBool>>);
 
 impl Drop for SetOnDrop {
     fn drop(&mut self) {
-        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(flag) = &self.0 {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
     }
 }
 
 #[async_trait]
 impl RpcHandler for GatedService {
     async fn dispatch(&self, _proc: u32, data: &[u8]) -> Result<Vec<u8>, RpcError> {
-        let guard = SetOnDrop(self.dropped.clone());
+        let mut guard = SetOnDrop(Some(self.dropped.clone()));
         let _ = self.entered.send(());
         self.permits.acquire().await.unwrap().forget();
-        #[expect(
-            clippy::mem_forget,
-            reason = "the guard records only a dispatch dropped before it finishes"
-        )]
-        std::mem::forget(guard);
+        guard.0 = None;
         Ok(data.to_vec())
     }
 

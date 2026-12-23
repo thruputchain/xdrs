@@ -31,7 +31,7 @@ use crate::mu;
 use crate::serialize::reader::{ReadError, ReadResult, Reader};
 use crate::valid_u32::ValidU32;
 use core::convert::Infallible;
-use core::mem::MaybeUninit as MU;
+use core::mem::{ManuallyDrop, MaybeUninit as MU};
 
 #[cfg(feature = "alloc")]
 use xdr_common::MAX_PREALLOC_BYTES;
@@ -426,11 +426,7 @@ where
             guard.initialized += 1;
         }
 
-        #[expect(
-            clippy::mem_forget,
-            reason = "every element is initialized, so the guard must not drop them"
-        )]
-        core::mem::forget(guard);
+        let _ = ManuallyDrop::new(guard);
 
         // SAFETY: all elements have been initialized
         let arr = unsafe { mu::array_assume_init(arr) };
@@ -457,11 +453,7 @@ where
             guard.initialized += 1;
         }
 
-        #[expect(
-            clippy::mem_forget,
-            reason = "every element is initialized, so the guard must not drop them"
-        )]
-        core::mem::forget(guard);
+        let _ = ManuallyDrop::new(guard);
 
         // SAFETY: all elements have been initialized
         Ok(unsafe { slot.assume_init() })
@@ -583,11 +575,7 @@ macro_rules! read_tuple {
                 let guards = ($(unsafe {
                     in_place::read_field(r, &raw mut (*base).$index)?
                 },)+);
-                #[expect(
-                    clippy::mem_forget,
-                    reason = "every field is initialized, so the guards must not drop them"
-                )]
-                core::mem::forget(guards);
+                let _ = ManuallyDrop::new(guards);
                 // SAFETY: every tuple field was successfully initialized.
                 Ok(unsafe { slot.assume_init() })
             }
@@ -784,11 +772,7 @@ where
         guard.initialized += 1;
     }
 
-    #[expect(
-        clippy::mem_forget,
-        reason = "every element is initialized, so the guard must not drop them"
-    )]
-    core::mem::forget(guard);
+    let _ = ManuallyDrop::new(guard);
 
     // SAFETY: all `count` elements of the spare capacity were initialized.
     unsafe { vec.set_len(vec.len() + count) };
