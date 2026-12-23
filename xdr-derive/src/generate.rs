@@ -1,7 +1,7 @@
 use crate::attrs::{FieldAttrs, InputAttrs, discriminant_encoding, with_bound};
 use crate::util::{
-    FieldAccess, check_enum_repr, check_variants, err, find_default_variant, is_repr_packed,
-    modify_for_reader_impl, tmp_binding, token_reduce, variant_is_default,
+    FieldAccess, check_enum_repr, check_variants, err, find_default_variant, implicit_discriminant,
+    is_repr_packed, modify_for_reader_impl, tmp_binding, token_reduce, variant_is_default,
 };
 use darling::{FromDeriveInput, FromField};
 use proc_macro2::TokenStream;
@@ -210,7 +210,7 @@ fn write_enum(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<TokenStr
         .iter()
         .enumerate()
         .map(|(i, v)| discriminant_arm(i, v, input))
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>>>()?;
 
     let payload_variants = item
         .variants
@@ -289,13 +289,17 @@ fn write_enum_fast(_input: &syn::DeriveInput, _item: &syn::DataEnum) -> Option<T
 }
 
 /// An arm mapping a variant to the `i32` it writes as its wire discriminant.
-fn discriminant_arm(index: usize, v: &syn::Variant, input: &syn::DeriveInput) -> TokenStream {
-    let is_default_arm = variant_is_default(v);
+fn discriminant_arm(
+    index: usize,
+    v: &syn::Variant,
+    input: &syn::DeriveInput,
+) -> Result<TokenStream> {
+    let is_default_arm = variant_is_default(v)?;
     let var_ident = &v.ident;
     let ty_ident = &input.ident;
     let var_bindings = var_bindings(&v.fields);
 
-    let variant_idx = index as i32;
+    let variant_idx = implicit_discriminant(index);
     let discriminant = if is_default_arm {
         // Use the default-arm value as the discriminant; the variant's own
         // Rust discriminant, if any, is only its in-memory tag.
@@ -307,16 +311,16 @@ fn discriminant_arm(index: usize, v: &syn::Variant, input: &syn::DeriveInput) ->
         quote! { #variant_idx }
     };
 
-    quote! {
+    Ok(quote! {
         #ty_ident::#var_ident #var_bindings => #discriminant,
-    }
+    })
 }
 
 /// An arm writing a variant's fields, in declaration order.  The discriminant
 /// has already been written, so a default arm's first field — which holds it —
 /// is skipped here.
 fn payload_arm(v: &syn::Variant, input: &syn::DeriveInput, mode: Mode) -> Result<TokenStream> {
-    let is_default_arm = variant_is_default(v);
+    let is_default_arm = variant_is_default(v)?;
     let var_ident = &v.ident;
     let ty_ident = &input.ident;
     let var_bindings = var_bindings(&v.fields);
@@ -393,7 +397,7 @@ fn named_field_bindings(fields: &syn::FieldsNamed) -> TokenStream {
 
 fn named_field_binding(index: usize, field: &syn::Field) -> TokenStream {
     let bind = tmp_binding(index);
-    let ident = field.ident.as_ref().unwrap();
+    let ident = &field.ident;
     quote! { #ident: #bind, }
 }
 
@@ -648,7 +652,7 @@ fn read_enum(
 ) -> Result<TokenStream> {
     check_enum_repr(input)?;
     check_variants(input, item)?;
-    let default_variant = find_default_variant(item);
+    let default_variant = find_default_variant(item)?;
     let discrim_ty = InputAttrs::from_derive_input(input)?.discriminant_type();
 
     let ty_ident = &input.ident;
@@ -689,13 +693,13 @@ fn read_enum(
 }
 
 fn read_variant(
-    index_u: usize,
+    index: usize,
     variant: &syn::Variant,
     input: &syn::DeriveInput,
     discrim_ty: &syn::Type,
 ) -> Result<TokenStream> {
-    let index = index_u as i32;
-    let is_default = variant_is_default(variant);
+    let index = implicit_discriminant(index);
+    let is_default = variant_is_default(variant)?;
     let var_match = if is_default {
         quote! { _ }
     } else if let Some((_, d)) = variant.discriminant.as_ref() {
