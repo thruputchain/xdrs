@@ -45,9 +45,6 @@
 //!
 //! Each node takes the comments of particular tokens; see [`crate::ast`].
 
-use std::iter::Peekable;
-use std::vec::IntoIter;
-
 use crate::ast::{
     Arm, Const, DeclType, Declaration, EnumBody, EnumMember, Ident, Item, ItemKind, Member, Named,
     Number, Procedure, Program, StructBody, TypeSpec, UnionBody, Value, Version,
@@ -84,8 +81,8 @@ macro_rules! seq {
     };
 }
 
-/// How deep namespaces and inline types may nest, so that a file cannot
-/// overflow the stack.
+/// How deep namespaces and inline structs and unions may nest, so that a
+/// file cannot overflow the stack.
 const MAX_DEPTH: usize = 32;
 
 /// Parsing stops at the first syntax error, which has been recorded.
@@ -95,12 +92,8 @@ type PResult<T> = Result<T, Stop>;
 
 pub(crate) struct Parser<'s, 'd> {
     src: &'s str,
-    /// The tokens not yet read.
-    tokens: Peekable<IntoIter<Token>>,
-    /// What follows the last token.
-    eof: Token,
-    /// The trailing comment of the token most recently read.
-    trailing: String,
+    tokens: Vec<Token>,
+    pos: usize,
     /// `%` lines read but not yet placed in the tree.
     literals: String,
     /// How many more levels may nest here, of [`MAX_DEPTH`].
@@ -109,17 +102,11 @@ pub(crate) struct Parser<'s, 'd> {
 }
 
 impl<'s, 'd> Parser<'s, 'd> {
-    pub(crate) fn new(
-        src: &'s str,
-        tokens: Vec<Token>,
-        eof: Token,
-        diags: &'d mut Vec<Diagnostic>,
-    ) -> Self {
+    pub(crate) fn new(src: &'s str, tokens: Vec<Token>, diags: &'d mut Vec<Diagnostic>) -> Self {
         Self {
             src,
-            tokens: tokens.into_iter().peekable(),
-            eof,
-            trailing: String::new(),
+            tokens,
+            pos: 0,
             literals: String::new(),
             depth_left: MAX_DEPTH,
             diags,
@@ -136,23 +123,45 @@ impl<'s, 'd> Parser<'s, 'd> {
     // ---- tokens -----------------------------------------------------------
 
     /// The next token, after setting aside any `%` lines.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "the tokens end with `Eof`, which is never passed, and a `%` line is not empty"
+    )]
     fn peek(&mut self) -> &Token {
-        while let Some(token) = self.tokens.next_if(|token| token.kind == Tok::Literal) {
+        while self.tokens[self.pos].kind == Tok::Literal {
+            let span = self.tokens[self.pos].span;
             // Drop the `%`.
-            self.literals.push_str(&self.text(&token)[1..]);
+            self.literals.push_str(&self.src[span.start + 1..span.end]);
             self.literals.push('\n');
+            self.pos += 1;
         }
-        self.tokens.peek().unwrap_or(&self.eof)
+        &self.tokens[self.pos]
     }
 
     fn peek_kind(&mut self) -> Tok {
         self.peek().kind
     }
 
+    /// The token most recently read.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "called only after a token has been read"
+    )]
+    fn prev(&self) -> &Token {
+        &self.tokens[self.pos - 1]
+    }
+
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the tokens end with `Eof`, which is never passed"
+    )]
     fn bump(&mut self) -> Token {
         let token = self.peek().clone();
-        self.tokens.next();
-        self.trailing.clone_from(&token.trailing);
+        if token.kind != Tok::Eof {
+            self.pos += 1;
+        }
         token
     }
 
@@ -442,20 +451,23 @@ impl<'s, 'd> Parser<'s, 'd> {
     // ---- types ------------------------------------------------------------
 
     /// `enum_body = "{" enum_member ("," enum_member)* [","] "}"`
+    #[expect(
+        clippy::expect_used,
+        reason = "`members` starts with one member and only grows"
+    )]
     fn enum_body(&mut self) -> PResult<EnumBody> {
         seq!(self; "{", first: enum_member);
-        let mut last = first;
-        let mut members = Vec::new();
+        let mut members = vec![first];
         while let Some(comma) = self.eat(",") {
             // A comment after the comma trails the member before it.
-            last.comment = combine(&last.comment, &comma.trailing);
+            let prev = members.last_mut().expect("an enum has a member");
+            prev.comment = combine(&prev.comment, &comma.trailing);
             if self.at("}") {
                 self.warn(comma.span, "RFC 4506 does not allow a trailing comma");
                 break;
             }
-            members.push(core::mem::replace(&mut last, self.enum_member()?));
+            members.push(self.enum_member()?);
         }
-        members.push(last);
         seq!(self; "}");
         Ok(EnumBody { members })
     }
@@ -465,7 +477,7 @@ impl<'s, 'd> Parser<'s, 'd> {
         let leading = self.peek().leading.clone();
         seq!(self; name: ident, "=", value: value);
         Ok(EnumMember {
-            comment: combine(&leading, &self.trailing),
+            comment: combine(&leading, &self.prev().trailing),
             name,
             value,
         })
@@ -717,6 +729,10 @@ enum Length {
 /// octal after a leading `0`, with `'` and `_` separators ignored. `None` if
 /// it has no digits, has a digit invalid for its base, or fits neither an
 /// `i64` nor a `u64`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the sign is stripped first, so the magnitude is not negative"
+)]
 pub(crate) fn parse_number(text: &str) -> Option<i128> {
     let (negative, unsigned) = match text.as_bytes().first()? {
         b'-' => (true, &text[1..]),
@@ -737,11 +753,7 @@ pub(crate) fn parse_number(text: &str) -> Option<i128> {
         return (radix == 8).then_some(0);
     }
     let magnitude = i128::from_str_radix(&digits, radix).ok()?;
-    let value = if negative {
-        magnitude.checked_neg()?
-    } else {
-        magnitude
-    };
+    let value = if negative { -magnitude } else { magnitude };
     (i128::from(i64::MIN)..=i128::from(u64::MAX))
         .contains(&value)
         .then_some(value)

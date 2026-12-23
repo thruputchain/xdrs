@@ -201,8 +201,9 @@ match wins, and ties go to the earlier rule.
 - `(?m:^)` anchors a rule to the start of a line, like flex's `^`. The
   DFA's start state depends on the byte before the position, so the anchor
   works mid-file.
-- Where no rule matches, `Lexer::unexpected` reports the character and what
-  follows it up to the next space, newline or `;`.
+- Where no rule matches, a fallback pattern, in a DFA of its own, takes the
+  unexpected character and what follows it up to the next space, newline
+  or `;`.
 - The rules, in order: newline; other whitespace; a leading comment, at the
   start of a line; a `%` line, at the start of a line; a trailing comment;
   each keyword; a reserved word; an identifier; a number; punctuation.

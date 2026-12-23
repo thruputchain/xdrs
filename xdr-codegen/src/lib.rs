@@ -69,7 +69,7 @@ pub struct Parsed {
 pub fn parse(src: &str) -> Result<Parsed, Vec<Diagnostic>> {
     let mut diags = Vec::new();
     let lexed = lexer::lex(src, &mut diags);
-    let items = parser::Parser::new(src, lexed.tokens, lexed.eof, &mut diags).parse();
+    let items = parser::Parser::new(src, lexed.tokens, &mut diags).parse();
     if let Some(items) = &items {
         check::check(items, &mut diags);
     }

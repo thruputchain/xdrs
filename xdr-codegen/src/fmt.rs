@@ -56,7 +56,7 @@
 
 #![expect(
     clippy::arithmetic_side_effects,
-    reason = "offsets and columns are bounded by the size of the text"
+    reason = "offsets and columns are at most a small multiple of the size of the text"
 )]
 
 /// The width of one level of indentation.
@@ -125,14 +125,14 @@ impl Formatter {
             return self.emit(0, line);
         }
         let line = line.trim_end();
-        let Some(start) = line.find(|c: char| !c.is_whitespace()) else {
+        let body = line.trim_start();
+        if body.is_empty() {
             // Not at the start of the file, and once for several.
             self.blank = !self.out.is_empty();
             return;
-        };
+        }
 
-        let (margin, body) = line.split_at(start);
-        let old = column(0, margin);
+        let old = column(0, &line[..line.len() - body.len()]);
         let scan = scan(body, self.comment.is_some());
         let first = scan.tokens.first().map(|&(_, token)| token);
         let indent = match (self.comment, trailing) {
@@ -143,10 +143,9 @@ impl Formatter {
             }
             (None, _) => self.indent(first),
         };
-        let mut tokens = scan.tokens.iter().peekable();
-        while let Some(&(_, token)) = tokens.next() {
-            let next = tokens.peek();
-            self.token(token, next.map(|&&(at, _)| column(indent, &body[..at])));
+        for (i, &(_, token)) in scan.tokens.iter().enumerate() {
+            let next = scan.tokens.get(i + 1);
+            self.token(token, next.map(|&(at, _)| column(indent, &body[..at])));
         }
         if let Some(at) = scan.trailing {
             let before = &body[..at];

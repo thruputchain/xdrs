@@ -45,13 +45,13 @@ pub struct LineIndex<'s> {
 
 impl<'s> LineIndex<'s> {
     /// Indexes the lines of `src`.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`i` is the offset of a byte in the text"
+    )]
     pub fn new(src: &'s str) -> Self {
         let starts = core::iter::once(0)
-            .chain(
-                (1..)
-                    .zip(src.bytes())
-                    .filter_map(|(next, b)| (b == b'\n').then_some(next)),
-            )
+            .chain(src.match_indices('\n').map(|(i, _)| i + 1))
             .collect();
         Self { src, starts }
     }
@@ -59,13 +59,14 @@ impl<'s> LineIndex<'s> {
     /// The line and column of byte offset `offset`.
     #[expect(
         clippy::arithmetic_side_effects,
-        reason = "a column is at least 1 and bounded by the size of the text"
+        clippy::indexing_slicing,
+        reason = "line 1 starts at 0, so `line` is at least 1, and a column is at most a small multiple of the size of the text"
     )]
     pub fn line_col(&self, offset: usize) -> LineCol {
         let line = self.line(offset);
-        let before = &self.src[..offset.min(self.src.len())];
-        let before = before.rsplit_once('\n').map_or(before, |(_, last)| last);
-        let col = before.chars().fold(1, |col, c| match c {
+        let start = self.starts[line - 1];
+        let end = offset.min(self.src.len());
+        let col = self.src[start..end].chars().fold(1, |col, c| match c {
             '\t' => col + 8 - (col - 1) % 8,
             _ => col + 1,
         });

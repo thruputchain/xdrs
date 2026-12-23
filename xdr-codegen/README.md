@@ -150,7 +150,7 @@ The full grammar, in EBNF, is in the module docs of `src/parser.rs`.
 - Every arm of a union has at least one `case` or `default` label.
 - Type names must be unique across the file, namespaces included.
   Duplicate `const` names are allowed, as in x23c.
-- Namespaces and inline types nest at most 32 deep.
+- Namespaces and inline structs and unions nest at most 32 deep.
 
 ### Lexing
 

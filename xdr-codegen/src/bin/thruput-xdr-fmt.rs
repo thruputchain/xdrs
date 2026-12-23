@@ -74,6 +74,10 @@ fn main() -> ExitCode {
 
 /// Formats `file`. Under `check`, changes nothing, and returns the first
 /// line that formatting would change, if there is one.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "`line` is at most the number of lines in the text"
+)]
 fn format_file(file: &OsStr, check: bool) -> std::io::Result<Option<usize>> {
     let stdin = file == "-";
     let src = if stdin {
@@ -88,13 +92,10 @@ fn format_file(file: &OsStr, check: bool) -> std::io::Result<Option<usize>> {
         if formatted == src {
             return Ok(None);
         }
-        let mut formatted = formatted.lines();
-        let line = (1..)
-            .zip(src.lines())
-            .find(|&(_, line)| formatted.next() != Some(line))
-            .map(|(number, _)| number);
+        let same = |(a, b): &(&str, &str)| a == b;
+        let line = src.lines().zip(formatted.lines()).take_while(same).count();
         // If every line is the same, the last lacks its newline.
-        return Ok(line.or_else(|| Some(src.lines().count())));
+        return Ok(Some((line + 1).min(src.lines().count())));
     }
     if stdin {
         std::io::stdout().write_all(formatted.as_bytes())?;
