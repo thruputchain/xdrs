@@ -68,6 +68,7 @@ use crate::{
     CallBuf, ProgVers, RpcError, RpcResponse, RpcSender, ServiceMap,
     connection::{CallSlot, ConnectionState, PendingCall, deliver_reply},
     context::with_peer,
+    sync::lock,
     tasks::dispatch::CatchUnwind,
 };
 
@@ -177,11 +178,7 @@ impl LoopbackLink {
     pub fn poison(&self) {
         self.inner.poisoned.store(true, Ordering::SeqCst);
         for calls in &self.inner.calls {
-            calls
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .poison();
+            lock(&calls.state).poison();
         }
         self.inner.poison.notify_waiters();
     }

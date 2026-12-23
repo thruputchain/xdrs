@@ -204,6 +204,48 @@ async fn forgetting_the_owning_future_keeps_its_decoder_alive() {
     server.abort();
 }
 
+/// A waker that panics when cloned, which `Future::poll` implementations do
+/// to register it.
+fn waker_that_panics_on_clone() -> std::task::Waker {
+    use std::task::{RawWaker, RawWakerVTable};
+    const VTABLE: RawWakerVTable = RawWakerVTable::new(|_| panic!("clone"), |_| {}, |_| {}, |_| {});
+    // SAFETY: the vtable never dereferences the data pointer.
+    unsafe { std::task::Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) }
+}
+
+#[tokio::test]
+async fn a_waker_panic_fails_its_own_call_only() {
+    let (client, entered, release, server) = setup().await;
+    let mut call = Box::pin(client.send_call(PROG, 1, request(&client)));
+    std::future::poll_fn(|cx| {
+        assert!(call.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    entered.notified().await;
+    // Polled with another waker, the call registers it under the lock.
+    let waker = waker_that_panics_on_clone();
+    let polled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = call
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(&waker));
+    }));
+    assert!(polled.is_err());
+    drop(call);
+    release.notify_one();
+
+    let reply = tokio::time::timeout(
+        Duration::from_secs(5),
+        client.send_call(PROG, 0, request(&client)),
+    )
+    .await
+    .expect("the connection still answers")
+    .unwrap();
+    assert_eq!(&*reply, b"reply");
+    client.poison().await;
+    server.abort();
+}
+
 struct DropFlag(Arc<AtomicUsize>);
 impl Drop for DropFlag {
     fn drop(&mut self) {

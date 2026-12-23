@@ -11,7 +11,7 @@ use tracing::Instrument;
 
 use async_trait::async_trait;
 
-use crate::{ProgVers, RpcError, rpc_msg, tcp_connection::WriteHalf};
+use crate::{ProgVers, RpcError, rpc_msg, sync::lock, tcp_connection::WriteHalf};
 
 const MAX_BATCH: usize = 64;
 
@@ -172,7 +172,7 @@ pub(crate) struct Writer {
 
 impl std::fmt::Debug for Writer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let state = self.state.lock().unwrap();
+        let state = lock(&self.state);
         f.debug_struct("Writer")
             .field("queued", &(state.queue.len() + state.batch.len()))
             .field("queued_bytes", &state.queued_bytes)
@@ -219,12 +219,12 @@ impl Writer {
     /// already accepted work and rejection responses can exceed the threshold.
     pub(crate) fn accepts_inbound_call(&self) -> bool {
         self.output_admission_threshold_bytes == usize::MAX
-            || self.state.lock().unwrap().buffered_bytes < self.output_admission_threshold_bytes
+            || lock(&self.state).buffered_bytes < self.output_admission_threshold_bytes
     }
 
     /// Append in wire order and claim the drainer under the same lock.
     fn enqueue(&self, msg: Vec<u8>, call: bool) -> io::Result<bool> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock(&self.state);
         if state.closed {
             return Err(closed_error());
         }
@@ -256,7 +256,7 @@ impl Writer {
     }
 
     pub(crate) fn reader_active(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock(&self.state);
         state.reader_active = true;
         state.reader_waiting = false;
     }
@@ -266,7 +266,7 @@ impl Writer {
     /// from getting stranded after this flush.
     pub(crate) fn reader_waiting(self: &Arc<Self>) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock(&self.state);
             state.reader_active = false;
             state.reader_waiting = true;
         }
@@ -277,7 +277,7 @@ impl Writer {
     /// socket; that pass will find the new records itself.
     fn kick(self: &Arc<Self>) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock(&self.state);
             if state.closed || state.draining || state.queue.is_empty() {
                 return;
             }
@@ -314,7 +314,7 @@ impl Writer {
         // Take the active batch and recycling storage together. This task
         // owns them until it either parks or releases the drainer.
         let (mut batch, mut off, mut spent) = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock(&self.state);
             if state.closed {
                 return Drain::Closed;
             }
@@ -368,7 +368,7 @@ impl Writer {
                         self.fail(&e);
                         return Drain::Closed;
                     }
-                    let mut state = self.state.lock().unwrap();
+                    let mut state = lock(&self.state);
                     if state.closed {
                         return Drain::Closed;
                     }
@@ -383,7 +383,7 @@ impl Writer {
             // Hand the empty queue allocation back and claim new work in
             // one critical section. Producers cannot lose a flush between
             // our empty check and releasing drainer ownership.
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock(&self.state);
             if state.closed {
                 return Drain::Closed;
             }
@@ -416,7 +416,7 @@ impl Writer {
     /// Waking the reader also cancels suspended handlers and pending calls.
     pub(crate) fn close(&self) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock(&self.state);
             if state.closed {
                 return;
             }
@@ -434,7 +434,7 @@ impl Writer {
     /// queue deterministically.
     #[cfg(test)]
     pub(crate) fn stall_for_test(&self) {
-        self.state.lock().unwrap().draining = true;
+        lock(&self.state).draining = true;
     }
 
     #[cfg(test)]
@@ -447,7 +447,7 @@ impl Writer {
     /// Records queued and not yet handed to the socket.
     #[cfg(test)]
     pub(crate) fn queued_for_test(&self) -> usize {
-        let state = self.state.lock().unwrap();
+        let state = lock(&self.state);
         state.queue.len() + state.batch.len()
     }
 }
@@ -688,7 +688,7 @@ pub(crate) fn deliver_reply(
     xid: u32,
     reply: Result<&[u8], RpcError>,
 ) -> Option<bool> {
-    let mut state = state.lock().unwrap();
+    let mut state = lock(state);
     match state.pending_requests.remove(&xid) {
         Some(Pending::Call(slot)) => {
             // SAFETY: removing the entry under the lock makes this its finisher.
@@ -888,14 +888,14 @@ impl ConnectionHandle {
     }
 
     pub(crate) fn attach_client_read_runner(&self, runner: crate::tasks::ClientReadRunner) {
-        *self.client_read_runner.lock().unwrap() = Some(runner);
+        *lock(&self.client_read_runner) = Some(runner);
     }
 
     pub(crate) fn begin_poison(&self) -> ConnectionShutdown {
         self.poisoned.store(true, Ordering::Relaxed);
         // Fail all pending requests. Wakes callers parked in poll_fn,
         // which will see the entry removed and return Err(SystemError).
-        let faf_count = self.connection_state.lock().unwrap().poison();
+        let faf_count = lock(&self.connection_state).poison();
         if faf_count > 0 {
             let _ = self
                 .pending_count
@@ -906,7 +906,7 @@ impl ConnectionHandle {
 
         self.writer.close();
         let mut shutdown = ConnectionShutdown {
-            client_read_runner: self.client_read_runner.lock().unwrap().take(),
+            client_read_runner: lock(&self.client_read_runner).take(),
         };
         shutdown.start();
         shutdown
@@ -1058,11 +1058,7 @@ impl ConnectionHandle {
         proc: u32,
         call: CallBuf,
     ) -> Result<(), RpcError> {
-        let xid = self
-            .connection_state
-            .lock()
-            .unwrap()
-            .register_fire_and_forget()?;
+        let xid = lock(&self.connection_state).register_fire_and_forget()?;
         self.pending_count.fetch_add(1, Ordering::Relaxed);
 
         let span = tracing::debug_span!(
@@ -1176,7 +1172,7 @@ impl<'a> PendingCall<'a> {
         // with nothing set to unpublish it.
         let waker = waker.clone();
         let slot = NonNull::from(self.slot);
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock(&self.state);
         let xid = state.register_call(slot)?;
         self.xid = Some(xid);
         // SAFETY: the entry was just inserted under this lock.
@@ -1197,7 +1193,7 @@ impl<'a> PendingCall<'a> {
             if std::mem::take(&mut fresh) {
                 return Poll::Pending;
             }
-            let state = self.state.lock().unwrap();
+            let state = lock(&self.state);
             if state.pending_requests.contains_key(&xid) {
                 // SAFETY: our entry is in the map and the lock is held.
                 let waker = unsafe { &mut *self.slot.waker.get() };
@@ -1230,12 +1226,7 @@ impl Drop for PendingCall<'_> {
         if self.slot.is_done() {
             return;
         }
-        let removed = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .pending_requests
-            .remove(&xid);
+        let removed = lock(self.state).pending_requests.remove(&xid);
         if removed.is_none() {
             // Someone claimed it and may be running the decoder, which
             // borrows memory this drop is about to free.
@@ -1263,12 +1254,7 @@ impl Drop for FireAndForgetGuard<'_> {
             // Only decrement pending_count if we actually removed the entry.
             // poison() may have already drained it — without this check, both
             // paths would decrement, wrapping pending_count to usize::MAX.
-            let removed = self
-                .state
-                .lock()
-                .unwrap()
-                .pending_requests
-                .remove(&self.xid);
+            let removed = lock(self.state).pending_requests.remove(&self.xid);
             if removed.is_some() {
                 self.pending_count.fetch_sub(1, Ordering::Relaxed);
             }

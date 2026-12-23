@@ -39,6 +39,7 @@ use crate::connect_client;
 use crate::{
     CallBuf, ConnectionConfig, ConnectionHandle, ProgVers, RpcError, RpcResponse, RpcSender,
     connect_client_with_config,
+    sync::{lock, read, write},
 };
 #[cfg(test)]
 use std::future::Future;
@@ -124,7 +125,7 @@ struct FixedWorkerConnectionGuard(Arc<StdMutex<Option<Arc<ConnectionHandle>>>>);
 
 impl Drop for FixedWorkerConnectionGuard {
     fn drop(&mut self) {
-        if let Some(connection) = self.0.lock().unwrap().take() {
+        if let Some(connection) = lock(&self.0).take() {
             connection.begin_poison();
         }
     }
@@ -203,7 +204,7 @@ async fn recover_fixed_worker_connection(
     canceled_call_policy: CanceledCallPolicy,
     reason: &'static str,
 ) -> bool {
-    connection_slot.lock().unwrap().take();
+    lock(connection_slot).take();
     client.begin_poison().finish().await;
     if canceled_call_policy == CanceledCallPolicy::PoisonConnection {
         return false;
@@ -215,7 +216,7 @@ async fn recover_fixed_worker_connection(
         match connection_factory.connect().await {
             Ok(connection) => {
                 let replacement = connection.into_handle();
-                *connection_slot.lock().unwrap() = Some(replacement.clone());
+                *lock(connection_slot) = Some(replacement.clone());
                 *client = replacement;
                 return true;
             }
@@ -257,16 +258,16 @@ impl FixedSerialPoolInner {
         }
 
         self.queue_slots.close();
-        self.request_tx.lock().unwrap().take();
+        lock(&self.request_tx).take();
 
         let connection_shutdowns = self
             .connections
             .iter()
-            .filter_map(|slot| slot.lock().unwrap().take())
+            .filter_map(|slot| lock(slot).take())
             .map(|conn| conn.begin_poison())
             .collect();
 
-        let mut workers = self.worker_handles.lock().unwrap();
+        let mut workers = lock(&self.worker_handles);
         for join in workers.iter() {
             join.abort();
         }
@@ -432,9 +433,7 @@ impl FixedSerialPool {
         for connection_slot in connections {
             let worker_rx = rx.clone();
             let worker_factory = connection_factory.clone();
-            let mut client = connection_slot
-                .lock()
-                .unwrap()
+            let mut client = lock(&connection_slot)
                 .clone()
                 .expect("new fixed pool worker should have a connection");
             let join = tokio::spawn(async move {
@@ -538,7 +537,7 @@ impl FixedSerialPool {
                     }
                 }
             });
-            inner.worker_handles.lock().unwrap().push(join);
+            lock(&inner.worker_handles).push(join);
         }
 
         Ok(Self {
@@ -561,7 +560,7 @@ impl FixedSerialPool {
             .acquire_owned()
             .await
             .map_err(|_| RpcError::PoolClosed)?;
-        let request_tx = self.inner.request_tx.lock().unwrap();
+        let request_tx = lock(&self.inner.request_tx);
         let request_tx = request_tx.as_ref().ok_or(RpcError::PoolClosed)?;
         request_tx
             .send(PoolRequest {
@@ -737,7 +736,7 @@ impl DynamicPool {
     }
 
     fn take_evictor_abort(&self) -> Option<tokio::task::AbortHandle> {
-        self.evictor_abort.lock().unwrap().take()
+        lock(&self.evictor_abort).take()
     }
 
     fn begin_drop_shutdown(&mut self) {
@@ -745,7 +744,7 @@ impl DynamicPool {
             return;
         }
 
-        if let Some(abort) = self.evictor_abort.get_mut().unwrap().take() {
+        if let Some(abort) = self.take_evictor_abort() {
             abort.abort();
         }
 
@@ -966,7 +965,7 @@ impl DynamicPool {
             }
         });
         let abort = join.abort_handle();
-        if let Some(prev) = self.evictor_abort.lock().unwrap().replace(abort) {
+        if let Some(prev) = lock(&self.evictor_abort).replace(abort) {
             prev.abort();
         }
         join
@@ -1253,9 +1252,9 @@ impl MultiplexInner {
         let connection_shutdowns = self
             .slots
             .iter()
-            .map(|slot| slot.handle.read().unwrap().begin_poison())
+            .map(|slot| read(&slot.handle).begin_poison())
             .collect();
-        let replacements = std::mem::take(&mut *self.replacements.lock().unwrap());
+        let replacements = std::mem::take(&mut *lock(&self.replacements));
         (replacements, connection_shutdowns)
     }
 
@@ -1333,7 +1332,7 @@ impl MultiplexInner {
                 }
             };
             let slot = &self.slots[index];
-            let handle = slot.handle.read().unwrap().clone();
+            let handle = read(&slot.handle).clone();
             let lease = Lease {
                 inner: self,
                 index,
@@ -1354,7 +1353,7 @@ impl MultiplexInner {
     /// is still the one installed there.
     fn replace(self: &Arc<Self>, index: usize, handle: &Arc<ConnectionHandle>) {
         let slot = &self.slots[index];
-        if !Arc::ptr_eq(&*slot.handle.read().unwrap(), handle)
+        if !Arc::ptr_eq(&*read(&slot.handle), handle)
             || slot
                 .replacing
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -1380,7 +1379,7 @@ impl MultiplexInner {
                 match result {
                     Ok(connection) => {
                         let slot = &inner.slots[index];
-                        let mut installed = slot.handle.write().unwrap();
+                        let mut installed = write(&slot.handle);
                         if inner.closed.load(Ordering::SeqCst) {
                             // Shutdown already snapshotted this slot's old
                             // handle; this connection is ours to close.
@@ -1423,7 +1422,7 @@ impl MultiplexInner {
                 }
             }
         });
-        let mut replacements = self.replacements.lock().unwrap();
+        let mut replacements = lock(&self.replacements);
         replacements.retain(|join| !join.is_finished());
         replacements.push(task);
     }
@@ -1554,7 +1553,7 @@ pub struct CpuSetPool {
 impl std::fmt::Debug for CpuSetPool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CpuSetPool")
-            .field("connections", &self.connections.lock().unwrap().len())
+            .field("connections", &lock(&self.connections).len())
             .field("cpus_mapped", &self.cpu_map.len())
             .finish()
     }
@@ -1710,13 +1709,13 @@ impl CpuSetPool {
     /// This is normally one per detected LLC bucket, or the explicit count
     /// supplied to [`CpuSetPool::connect_with_map`]. It is zero after shutdown.
     pub fn size(&self) -> usize {
-        self.connections.lock().unwrap().len()
+        lock(&self.connections).len()
     }
 
     /// Get the connection for the current CPU.
     #[inline]
     fn connection_for_current_cpu(&self) -> Result<Arc<ConnectionHandle>, RpcError> {
-        let connections = self.connections.lock().unwrap();
+        let connections = lock(&self.connections);
         if connections.is_empty() {
             return Err(RpcError::PoolClosed);
         }
@@ -1753,7 +1752,7 @@ impl CpuSetPool {
             return Vec::new();
         }
 
-        let mut connections = self.connections.lock().unwrap();
+        let mut connections = lock(&self.connections);
         connections
             .drain(..)
             .map(|conn| conn.begin_poison())

@@ -64,11 +64,13 @@ use std::collections::btree_map::Entry;
 use std::fmt;
 use std::iter::FusedIterator;
 use std::ops::Index;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use thruput_rpc_api::ProgramError;
 pub use thruput_rpc_api::{ChunkPosition, ChunkRecord};
 use xdrs::{StaticIfNoAlloc, VecM};
+
+use crate::sync::lock;
 
 /// One chunk's payload: a vector of items, as a variable-length XDR array
 /// decodes to. [`ChunkedVector`] reads a run's parts as one sequence through
@@ -457,10 +459,7 @@ impl<K, P> ChunkRunAssembler<K, P> {
 
     /// The number of runs with chunks still outstanding.
     pub fn pending_runs(&self) -> usize {
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        lock(&self.pending).len()
     }
 }
 
@@ -486,7 +485,7 @@ impl<K: Ord, P: ChunkPart> ChunkRunAssembler<K, P> {
         // The lock protects a map of plain values and nothing below can
         // panic while it is held, so a poisoned lock still guards a
         // consistent map.
-        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pending = lock(&self.pending);
         let mut run = match pending.entry(key) {
             Entry::Occupied(run) => {
                 let expected = run.get().count();
