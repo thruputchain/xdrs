@@ -44,14 +44,15 @@ const _: () = {
 };
 
 pub(crate) struct Formatter {
-    depth: usize,
+    /// One tab per level.
+    indent: String,
     output: String,
 }
 
 impl Formatter {
     pub(crate) const fn new() -> Self {
         Self {
-            depth: 0,
+            indent: String::new(),
             output: String::new(),
         }
     }
@@ -68,17 +69,15 @@ impl Formatter {
     }
 
     fn start_indent(&mut self) {
-        self.depth += 1;
+        self.indent.push('\t');
     }
 
     fn end_indent(&mut self) {
-        self.depth -= 1;
+        self.indent.pop();
     }
 
     fn startln(&mut self) {
-        for _ in 0..self.depth {
-            self.write_str("\t");
-        }
+        self.output.push_str(&self.indent);
     }
 
     fn endln(&mut self) {

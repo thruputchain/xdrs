@@ -343,15 +343,14 @@ impl TypeJsonRepr {
 /// # Panics
 ///
 /// Panics if the string is not a valid identifier, with a descriptive error message.
+#[expect(clippy::panic, reason = "an invalid identifier is documented to panic")]
 pub fn validate_xdr_identifier(s: &str) {
     if s.is_empty() {
         panic!("XDR identifier cannot be empty");
     }
 
-    let mut chars = s.chars();
-
     // First character must be a letter or underscore
-    if let Some(first) = chars.next()
+    if let Some(first) = s.chars().next()
         && !first.is_ascii_alphabetic()
         && first != '_'
     {
@@ -361,14 +360,11 @@ pub fn validate_xdr_identifier(s: &str) {
     }
 
     // Remaining characters must be letters, digits, or underscores
-    for (idx, ch) in chars.enumerate() {
+    for (position, ch) in (1..).zip(s.chars()).skip(1) {
         if !ch.is_ascii_alphanumeric() && ch != '_' {
             panic!(
-                "Invalid XDR identifier '{}': character at position {} ('{}') is not allowed. \
-                 XDR identifiers can only contain ASCII letters, digits, and underscores.",
-                s,
-                idx + 2,
-                ch
+                "Invalid XDR identifier '{s}': character at position {position} ('{ch}') is not allowed. \
+                 XDR identifiers can only contain ASCII letters, digits, and underscores."
             );
         }
     }
@@ -708,6 +704,7 @@ impl TypeSpec {
     }
 
     /// Internal method that returns the type representation with proper classification.
+    #[expect(clippy::panic, reason = "XDR JSON has no form for an embedded enum")]
     fn get_type_json_repr(&self) -> TypeJsonRepr {
         use alloc::format;
         use alloc::string::String;

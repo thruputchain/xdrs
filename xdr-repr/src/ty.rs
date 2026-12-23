@@ -162,11 +162,12 @@ impl SwitchType for i32 {
 impl SwitchType for u32 {
     fn case_label(tag: i32) -> Value {
         // The tag keeps the unsigned value's bit pattern.
-        Value::Const(Constant::Unsigned(tag as u32))
+        Value::Const(Constant::Unsigned(tag.cast_unsigned()))
     }
 }
 
 impl SwitchType for bool {
+    #[expect(clippy::panic, reason = "a tag no value has is documented to panic")]
     fn case_label(tag: i32) -> Value {
         match tag {
             0 => Value::Ident(ident("FALSE")),
@@ -190,13 +191,17 @@ pub fn switch_type_spec<T: SwitchType>() -> TypeSpec {
 /// An enum switches a union through its own definition: the arm's label is
 /// the member whose value is the tag.
 impl<T: HasTypeDef> SwitchType for T {
+    #[expect(
+        clippy::panic,
+        reason = "a type that is not an enum, or lacks the tag, cannot switch a union"
+    )]
     fn case_label(tag: i32) -> Value {
         let TypeDef::Enum(name, EnumBody(members)) = T::type_def() else {
             panic!("XDR union switch type {} is not an enum", T::type_ident().0);
         };
         let member = members.iter().find(|(_, value)| match value {
             Value::Const(Constant::Signed(n)) => *n == tag,
-            Value::Const(Constant::Unsigned(n)) => *n == tag as u32,
+            Value::Const(Constant::Unsigned(n)) => *n == tag.cast_unsigned(),
             Value::Ident(_) => false,
         });
         match member {
@@ -327,12 +332,21 @@ const _: () = {
     }
 };
 
+/// `N` as an XDR length or bound.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "an `N` over `u32::MAX` does not compile"
+)]
+fn size_value<const N: usize>() -> Value {
+    const { assert!(N <= u32::MAX as usize, "N exceeds u32::MAX") }
+    Value::Const(Constant::Unsigned(N as u32))
+}
+
 impl<const N: usize> Declare for [u8; N] {
     fn declare(name: Ident) -> Declaration {
-        const { assert!(N <= u32::MAX as usize, "N exceeds u32::MAX") }
         Declaration::FixedOpaque {
             name,
-            size: Value::Const((N as u32).into()),
+            size: size_value::<N>(),
         }
     }
 }
@@ -341,12 +355,11 @@ impl<const N: usize> Declare for [u8; N] {
 // This allows nested arrays like [[u8; 3]; 5] to work
 impl<const N: usize> HasTypeSpec for [u8; N] {
     fn type_spec() -> TypeSpec {
-        const { assert!(N <= u32::MAX as usize, "N exceeds u32::MAX") }
         // Arrays aren't types in XDR, so we represent them as embedded structs
         // with a single field named "unnamed_0"
         TypeSpec::Struct(StructBody::new(alloc::vec![Declaration::FixedOpaque {
             name: ident("unnamed_0"),
-            size: Value::Const((N as u32).into()),
+            size: size_value::<N>(),
         }]))
     }
 }
@@ -377,11 +390,10 @@ impl<const N: usize> HasTypeSpec for &mut [u8; N] {
 
 impl<const N: usize, T: HasTypeSpec> Declare for [T; N] {
     fn declare(name: Ident) -> Declaration {
-        const { assert!(N <= u32::MAX as usize, "N exceeds u32::MAX") }
         Declaration::FixedArray {
             name,
             elt_ty: T::type_spec(),
-            len: Value::Const((N as u32).into()),
+            len: size_value::<N>(),
         }
     }
 }
@@ -390,13 +402,12 @@ impl<const N: usize, T: HasTypeSpec> Declare for [T; N] {
 // This allows nested arrays like [[u32; 3]; 5] to work
 impl<const N: usize, T: HasTypeSpec> HasTypeSpec for [T; N] {
     fn type_spec() -> TypeSpec {
-        const { assert!(N <= u32::MAX as usize, "N exceeds u32::MAX") }
         // Arrays aren't types in XDR, so we represent them as embedded structs
         // with a single field named "unnamed_0"
         TypeSpec::Struct(StructBody::new(alloc::vec![Declaration::FixedArray {
             name: ident("unnamed_0"),
             elt_ty: T::type_spec(),
-            len: Value::Const((N as u32).into()),
+            len: size_value::<N>(),
         }]))
     }
 }
@@ -778,16 +789,11 @@ const _: () = {
 const _: () = {
     use heapless::{String, Vec};
 
-    fn heapless_max_value<const N: usize>() -> Value {
-        const { assert!(N <= u32::MAX as usize, "N exceeds u32::MAX") }
-        Value::Const(Constant::Unsigned(N as u32))
-    }
-
     impl<const N: usize> HasTypeSpec for Vec<u8, N> {
         fn type_spec() -> TypeSpec {
             TypeSpec::Struct(StructBody::new(alloc::vec![Declaration::VariableOpaque {
                 name: ident("unnamed_0"),
-                max: heapless_max_value::<N>(),
+                max: size_value::<N>(),
             }]))
         }
     }
@@ -796,7 +802,7 @@ const _: () = {
         fn declare(name: Ident) -> Declaration {
             Declaration::VariableOpaque {
                 name,
-                max: heapless_max_value::<N>(),
+                max: size_value::<N>(),
             }
         }
     }
@@ -833,7 +839,7 @@ const _: () = {
             TypeSpec::Struct(StructBody::new(alloc::vec![Declaration::VariableArray {
                 name: ident("unnamed_0"),
                 elt_ty: T::type_spec(),
-                max: heapless_max_value::<N>(),
+                max: size_value::<N>(),
             }]))
         }
     }
@@ -846,7 +852,7 @@ const _: () = {
             Declaration::VariableArray {
                 name,
                 elt_ty: T::type_spec(),
-                max: heapless_max_value::<N>(),
+                max: size_value::<N>(),
             }
         }
     }
@@ -891,7 +897,7 @@ const _: () = {
         fn type_spec() -> TypeSpec {
             TypeSpec::Struct(StructBody::new(alloc::vec![Declaration::String {
                 name: ident("unnamed_0"),
-                max: heapless_max_value::<N>(),
+                max: size_value::<N>(),
             }]))
         }
     }
@@ -900,7 +906,7 @@ const _: () = {
         fn declare(name: Ident) -> Declaration {
             Declaration::String {
                 name,
-                max: heapless_max_value::<N>(),
+                max: size_value::<N>(),
             }
         }
     }
