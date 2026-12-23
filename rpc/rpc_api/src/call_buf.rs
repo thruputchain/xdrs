@@ -76,6 +76,10 @@ impl CallBuf {
     }
 
     /// The payload bytes.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`from_spare` and `append_with` keep the prefix in `buf`"
+    )]
     pub fn payload(&self) -> &[u8] {
         &self.buf[Self::PREFIX_LEN..]
     }

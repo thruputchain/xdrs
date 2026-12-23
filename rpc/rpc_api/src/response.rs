@@ -34,6 +34,11 @@ impl RpcResponse {
 
 impl std::ops::Deref for RpcResponse {
     type Target = [u8];
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`from_record` takes an `offset` within `buf`"
+    )]
     fn deref(&self) -> &[u8] {
         &self.buf[self.offset..]
     }
