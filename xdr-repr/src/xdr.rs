@@ -344,13 +344,19 @@ impl TypeJsonRepr {
 ///
 /// Panics if the string is not a valid identifier, with a descriptive error message.
 #[expect(clippy::panic, reason = "an invalid identifier is documented to panic")]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a position is at most the length of `s`"
+)]
 pub fn validate_xdr_identifier(s: &str) {
     if s.is_empty() {
         panic!("XDR identifier cannot be empty");
     }
 
+    let mut chars = s.chars();
+
     // First character must be a letter or underscore
-    if let Some(first) = s.chars().next()
+    if let Some(first) = chars.next()
         && !first.is_ascii_alphabetic()
         && first != '_'
     {
@@ -360,11 +366,14 @@ pub fn validate_xdr_identifier(s: &str) {
     }
 
     // Remaining characters must be letters, digits, or underscores
-    for (position, ch) in (1..).zip(s.chars()).skip(1) {
+    for (idx, ch) in chars.enumerate() {
         if !ch.is_ascii_alphanumeric() && ch != '_' {
             panic!(
-                "Invalid XDR identifier '{s}': character at position {position} ('{ch}') is not allowed. \
-                 XDR identifiers can only contain ASCII letters, digits, and underscores."
+                "Invalid XDR identifier '{}': character at position {} ('{}') is not allowed. \
+                 XDR identifiers can only contain ASCII letters, digits, and underscores.",
+                s,
+                idx + 2,
+                ch
             );
         }
     }

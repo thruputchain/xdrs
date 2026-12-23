@@ -44,15 +44,14 @@ const _: () = {
 };
 
 pub(crate) struct Formatter {
-    /// One tab per level.
-    indent: String,
+    depth: usize,
     output: String,
 }
 
 impl Formatter {
     pub(crate) const fn new() -> Self {
         Self {
-            indent: String::new(),
+            depth: 0,
             output: String::new(),
         }
     }
@@ -68,16 +67,26 @@ impl Formatter {
         self.endln();
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "counts the levels a type nests"
+    )]
     fn start_indent(&mut self) {
-        self.indent.push('\t');
+        self.depth += 1;
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "every `end_indent` follows its `start_indent`"
+    )]
     fn end_indent(&mut self) {
-        self.indent.pop();
+        self.depth -= 1;
     }
 
     fn startln(&mut self) {
-        self.output.push_str(&self.indent);
+        for _ in 0..self.depth {
+            self.write_str("\t");
+        }
     }
 
     fn endln(&mut self) {
