@@ -110,7 +110,7 @@ async fn test_tracing_connection_and_call_spans() {
     let mut services = ServiceMap::new();
     services.add_service(Box::new(EchoService));
     let server = RpcServer::new(listener, services);
-    server.start().await;
+    server.spawn();
 
     // Connect and make a call
     let client = connect_client(&addr).await.unwrap();
@@ -192,7 +192,7 @@ async fn test_tracing_spans_for_failed_calls() {
     let mut services = ServiceMap::new();
     services.add_service(Box::new(EchoService));
     let server = RpcServer::new(listener, services);
-    server.start().await;
+    server.spawn();
 
     let client = connect_client(&addr).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -246,7 +246,7 @@ async fn test_tracing_span_nesting() {
     let mut services = ServiceMap::new();
     services.add_service(Box::new(EchoService));
     let server = RpcServer::new(listener, services);
-    server.start().await;
+    server.spawn();
 
     let client = connect_client(&addr).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -294,7 +294,7 @@ async fn test_no_subscriber() {
     let mut services = ServiceMap::new();
     services.add_service(Box::new(EchoService));
     let server = RpcServer::new(listener, services);
-    server.start().await;
+    server.spawn();
 
     let client = connect_client(&addr).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -329,7 +329,7 @@ async fn test_info_level_filters_rpc_calls() {
     let mut services = ServiceMap::new();
     services.add_service(Box::new(EchoService));
     let server = RpcServer::new(listener, services);
-    server.start().await;
+    server.spawn();
 
     let client = connect_client(&addr).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;

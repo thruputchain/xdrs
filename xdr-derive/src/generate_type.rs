@@ -1,4 +1,7 @@
-use crate::util::*;
+use crate::util::{
+    check_enum_repr, check_variants, enum_is_fieldless, err, find_default_variant, option_tok,
+    variant_is_default,
+};
 use darling::{FromDeriveInput, FromField, FromVariant};
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};

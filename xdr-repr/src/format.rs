@@ -1,6 +1,11 @@
 //! `Display` impls that render XDR-spec types as RFC 4506 syntax.
 
-use super::xdr::*;
+#[cfg(feature = "ns")]
+use super::xdr::Namespace;
+use super::xdr::{
+    ConstDef, Constant, Declaration, Definition, EnumBody, Ident, Specification, StructBody,
+    TypeDef, TypeSpec, UnionBody, Value, assert_non_negative_bound,
+};
 use alloc::format;
 use alloc::string::String;
 

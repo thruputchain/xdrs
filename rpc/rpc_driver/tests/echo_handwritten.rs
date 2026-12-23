@@ -78,7 +78,7 @@ mod allocation_benchmark {
                 let addr = listener.local_addr().unwrap();
                 let mut services = thruput_rpc_driver::ServiceMap::new();
                 services.add_service(Box::new(TestProgram_TestVersion_Dispatcher::new(Box::new(Echo { yielding }))));
-                let server = thruput_rpc_driver::RpcServer::new(listener, services).start().await;
+                let server = thruput_rpc_driver::RpcServer::new(listener, services).spawn();
                 let connection = thruput_rpc_driver::connect_client(&addr).await.unwrap();
                 let client = TestProgram_TestVersion_Client::new(connection.handle().clone());
                 for i in 0..2000 { assert_eq!(client.takes_int(i).await.unwrap(), i); }
@@ -322,7 +322,7 @@ mod tests {
 
         // server
         let server = RpcServer::new(listener, service_map);
-        server.start().await;
+        server.spawn();
 
         println!("server started");
         // client
@@ -358,7 +358,7 @@ mod tests {
 
         // server
         let server = RpcServer::new(listener, service_map);
-        server.start().await;
+        server.spawn();
 
         // client backed by a dynamic pool instead of a single connection
         let pool = Arc::new(DynamicPool::new(
@@ -483,7 +483,7 @@ mod tests {
         }));
 
         let server = RpcServer::new(listener, service_map);
-        server.start().await;
+        server.spawn();
 
         let conn = connect_client(&addr).await.unwrap();
         let client = TestProgram_TestVersion_Client::new(conn.handle().clone());
@@ -548,7 +548,7 @@ mod tests {
         ))));
 
         let server = RpcServer::new(listener, server_services);
-        server.start().await;
+        server.spawn();
 
         // Client connects with its own ServiceMap containing a TestProgram dispatcher
         let mut client_services = ServiceMap::new();

@@ -84,6 +84,16 @@ semicolon_if_nothing_returned = "warn"
 uninlined_format_args = "warn"
 unnested_or_patterns = "warn"
 
+# `.map(|x| x.to_string())` says no more than `.map(ToString::to_string)`.
+redundant_closure_for_method_calls = "warn"
+# A glob import hides where a name comes from. A `pub use module::*`
+# re-export is not one.
+wildcard_imports = "warn"
+# An `async fn` that never awaits makes every caller await for nothing.
+unused_async = "warn"
+# A deliberate `mem::forget` says why, with `#[expect]`.
+mem_forget = "warn"
+
 # Performance
 trivially_copy_pass_by_ref = "warn"
 

@@ -12,8 +12,8 @@
 use crate::declare_int;
 use crate::ident;
 use crate::signed;
-use crate::ty::*;
-use crate::xdr::*;
+use crate::ty::{Declare, HasTypeSpec};
+use crate::xdr::{CaseSpec, Declaration, Ident, TypeSpec, UnionBody};
 use alloc::boxed::Box;
 use alloc::vec;
 

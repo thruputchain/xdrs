@@ -28,8 +28,8 @@
 //! [RFC-4506]: https://datatracker.ietf.org/doc/html/rfc4506
 
 use crate::mu;
-use crate::serialize::reader::*;
-use crate::valid_u32::*;
+use crate::serialize::reader::{ReadError, ReadResult, Reader};
+use crate::valid_u32::ValidU32;
 use core::convert::Infallible;
 use core::mem::MaybeUninit as MU;
 
@@ -313,7 +313,7 @@ where
 /// Support code for `#[derive(ReadXDR)]`. Not public API.
 #[doc(hidden)]
 pub mod in_place {
-    use super::*;
+    use super::{ReadResult, ReadXDR, Reader, Slot};
 
     /// Drops one already-decoded field if a later field fails to decode.
     ///
@@ -426,6 +426,10 @@ where
             guard.initialized += 1;
         }
 
+        #[expect(
+            clippy::mem_forget,
+            reason = "every element is initialized, so the guard must not drop them"
+        )]
         core::mem::forget(guard);
 
         // SAFETY: all elements have been initialized
@@ -453,6 +457,10 @@ where
             guard.initialized += 1;
         }
 
+        #[expect(
+            clippy::mem_forget,
+            reason = "every element is initialized, so the guard must not drop them"
+        )]
         core::mem::forget(guard);
 
         // SAFETY: all elements have been initialized
@@ -575,6 +583,10 @@ macro_rules! read_tuple {
                 let guards = ($(unsafe {
                     in_place::read_field(r, &raw mut (*base).$index)?
                 },)+);
+                #[expect(
+                    clippy::mem_forget,
+                    reason = "every field is initialized, so the guards must not drop them"
+                )]
                 core::mem::forget(guards);
                 // SAFETY: every tuple field was successfully initialized.
                 Ok(unsafe { slot.assume_init() })
@@ -772,6 +784,10 @@ where
         guard.initialized += 1;
     }
 
+    #[expect(
+        clippy::mem_forget,
+        reason = "every element is initialized, so the guard must not drop them"
+    )]
     core::mem::forget(guard);
 
     // SAFETY: all `count` elements of the spare capacity were initialized.
@@ -836,7 +852,7 @@ const _: () = {
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 const _: () = {
-    use xdr_common::*;
+    use xdr_common::{BytesM, StringM, VecM};
 
     use crate::ReadXDR;
     use crate::serialize::reader::{ReadError, Reader};

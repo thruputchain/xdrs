@@ -1,5 +1,5 @@
-use crate::attrs::*;
-use darling::*;
+use crate::attrs::VariantAttrs;
+use darling::FromVariant;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::spanned::Spanned;

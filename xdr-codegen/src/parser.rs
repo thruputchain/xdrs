@@ -1,4 +1,4 @@
-//! Parses the tokens of a `.x` file into a [`Spec`].
+//! Parses the tokens of a `.x` file into a [`Spec`](crate::ast::Spec).
 //!
 //! The parser is recursive descent, one function per nonterminal.
 //! Following is the accepted grammar in EBNF, where terminals are quoted
@@ -45,7 +45,10 @@
 //!
 //! Each node takes the comments of particular tokens; see [`crate::ast`].
 
-use crate::ast::*;
+use crate::ast::{
+    Arm, Const, DeclType, Declaration, EnumBody, EnumMember, Ident, Item, ItemKind, Member, Named,
+    Number, Procedure, Program, StructBody, TypeSpec, UnionBody, Value, Version,
+};
 use crate::diag::{Diagnostic, Span};
 use crate::lexer::{Tok, Token};
 

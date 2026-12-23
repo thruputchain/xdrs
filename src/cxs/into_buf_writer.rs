@@ -1,18 +1,18 @@
 //! CXS writer that writes into a pre-allocated buffer.
 //!
-//! This module provides [`IntoBufWriter`], which implements [`Writer`] for
+//! This module provides [`IntoBufWriter`], which implements [`Writer`](crate::Writer) for
 //! writing CXS-encoded XDR data into a pre-allocated buffer of
 //! `MaybeUninit<u8>`.
 
-use super::put::*;
-use crate::serialize::writer::*;
+use super::put::Put;
+use crate::serialize::writer::{WriteError, WriteResult};
 use core::mem::MaybeUninit;
 
 type Mu8 = MaybeUninit<u8>;
 
 /// A writer for CXS-encoded XDR data into a pre-allocated buffer.
 ///
-/// This writer implements the [`Writer`] trait for the CXS (Compact XDR
+/// This writer implements the [`Writer`](crate::Writer) trait for the CXS (Compact XDR
 /// Serialization) format. It writes data into a provided buffer of
 /// `MaybeUninit<u8>`, which is useful for `no_std` environments where
 /// allocation is not available.

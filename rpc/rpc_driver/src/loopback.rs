@@ -227,7 +227,7 @@ impl Drop for GuardDrop<'_> {
 fn discard_panic(panic: Box<dyn std::any::Any + Send>) {
     if let Err(drop_panic) = std::panic::catch_unwind(AssertUnwindSafe(|| drop(panic))) {
         tracing::error!("panic payload destructor panicked");
-        std::mem::forget(drop_panic);
+        Box::leak(drop_panic);
     }
 }
 

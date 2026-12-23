@@ -11,7 +11,7 @@ use thruput_rpc_driver::{
 use tokio::sync::Semaphore;
 
 use metrics::{ClientMetrics, ClientRunConfig, RpcCounts};
-use profile::*;
+use profile::{PairingProfile, SMOKE_PROG, TAG_ECHO, builtin_profiles, encode_payload};
 
 #[derive(Parser)]
 #[command(name = "rpc-smoke-client")]

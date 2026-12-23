@@ -3,8 +3,8 @@
 
 #![allow(clippy::upper_case_acronyms)]
 
-use crate::serialize::writer::*;
-use crate::serialize::writer_unchecked::*;
+use crate::serialize::writer::{WriteError, WriteResult, Writer};
+use crate::serialize::writer_unchecked::WriterUnchecked;
 
 /// Implement this basic byte operation in order
 /// to get a `Writer<TXS>` implementation for free

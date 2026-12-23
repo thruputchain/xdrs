@@ -212,7 +212,7 @@ mod tests {
 
         let server = RpcServer::new(listener, service_map);
 
-        server.start().await;
+        server.spawn();
 
         let (client_read, client_write) = connect(addr, 0x100_0000, 65536).await.unwrap();
 
@@ -277,9 +277,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let mut services = ServiceMap::new();
         services.add_service(Box::new(SleepyEchoService { delay }));
-        RpcServer::new_with_config(listener, config(ConnectionConfig::new(None, services)))
-            .start()
-            .await;
+        RpcServer::new_with_config(listener, config(ConnectionConfig::new(None, services))).spawn();
         addr
     }
 
@@ -440,7 +438,7 @@ mod tests {
         let server_handle = server.clone();
 
         // Start server in background
-        server_handle.start().await;
+        server_handle.spawn();
 
         // Give server a moment to start
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
@@ -516,7 +514,7 @@ mod tests {
         let server_handle = server.clone();
 
         // Start server in background
-        server_handle.start().await;
+        server_handle.spawn();
 
         // Give server a moment to start
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
@@ -560,7 +558,7 @@ mod tests {
         let server_handle = server.clone();
 
         // Start server in background
-        server_handle.start().await;
+        server_handle.spawn();
 
         // Give server a moment to start
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
@@ -613,7 +611,7 @@ mod tests {
         let server_handle = server.clone();
 
         // Start server in background
-        server_handle.start().await;
+        server_handle.spawn();
 
         // Give server a moment to start
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
@@ -1081,7 +1079,7 @@ mod tests {
             notify: notify.clone(),
         }));
         let server = RpcServer::new(listener, services);
-        server.start().await;
+        server.spawn();
 
         let client = connect_client(&addr).await.unwrap();
 

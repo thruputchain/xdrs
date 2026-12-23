@@ -72,7 +72,7 @@ async fn fixture_client_and_dispatcher_interoperate_with_driver() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = thruput_rpc_driver::RpcServer::new(listener, services);
-    server.start().await;
+    server.spawn();
 
     let conn = thruput_rpc_driver::connect_client(&addr).await.unwrap();
     let client = EchoClient::new(Arc::new(conn));

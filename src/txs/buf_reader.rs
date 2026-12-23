@@ -3,7 +3,7 @@
 //! This module provides [`BufReader`], which implements [`Reader`]
 //! for reading TXS-encoded XDR data from a byte slice.
 
-use crate::serialize::reader::*;
+use crate::serialize::reader::{ReadError, ReadResult, Reader};
 
 /// A reader for TXS-encoded XDR data from a byte slice.
 ///

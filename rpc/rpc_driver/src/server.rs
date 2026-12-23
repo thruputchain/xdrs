@@ -36,9 +36,8 @@ impl RpcServer {
     ///
     /// Dropping the returned handle detaches the server task; call
     /// [`JoinHandle::abort`](tokio::task::JoinHandle::abort) to stop it.
-    pub async fn start(self: Arc<Self>) -> tokio::task::JoinHandle<Result<(), std::io::Error>> {
-        let x = self.clone();
-        tokio::spawn(async move { x.run().await })
+    pub fn spawn(self: Arc<Self>) -> tokio::task::JoinHandle<Result<(), std::io::Error>> {
+        tokio::spawn(async move { self.run().await })
     }
 
     /// Run the server, accepting connections and handling requests.

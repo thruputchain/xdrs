@@ -44,7 +44,7 @@
 //! services.add_service(Box::new(MyService));
 //! let listener = tokio::net::TcpListener::bind("0.0.0.0:111").await?;
 //! let server = RpcServer::new(listener, services);
-//! server.start().await;
+//! server.spawn();
 //! # Ok(())
 //! # }
 //! ```
@@ -213,7 +213,7 @@ pub mod tcp_connection;
 // - remove unneeded features (serde, spec)
 // - force enable xdrs feature
 #[rustfmt::skip]
-#[allow(unreachable_pub)]
+#[allow(unreachable_pub, clippy::wildcard_imports)]
 mod rpc_msg;
 
 mod rpc_error;

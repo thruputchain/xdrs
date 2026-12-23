@@ -5,9 +5,9 @@
 //!
 //! [RFC-4506]: https://datatracker.ietf.org/doc/html/rfc4506
 
-use crate::serialize::writer::*;
-use crate::serialize::writer_unchecked::*;
-use crate::valid_u32::*;
+use crate::serialize::writer::{WriteError, WriteResult, Writer};
+use crate::serialize::writer_unchecked::WriterUnchecked;
+use crate::valid_u32::ValidU32;
 use core::convert::Infallible;
 
 /// Types that can be written as XDR data.
@@ -367,10 +367,10 @@ impl<T: WriteXDR> WriteXDR for Option<T> {
 }
 
 const _: () = {
-    use super::*;
+    use super::{WriteError, WriteResult, WriteXDR};
     use crate::serialize::writer::Writer;
     use crate::serialize::writer_unchecked::WriterUnchecked;
-    use xdr_common::*;
+    use xdr_common::{BytesM, StringM, VecM};
 
     impl<const MAX: u32> WriteXDR for BytesM<MAX> {
         fn write_xdr<F, W: Writer<F>>(&self, w: &mut W) -> WriteResult<()> {

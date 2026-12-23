@@ -23,7 +23,7 @@ use quote::{format_ident, quote};
 
 use super::Gen;
 use super::comment::{self, Comment};
-use crate::ast::*;
+use crate::ast::{Program, TypeSpec, Version};
 
 impl Gen<'_> {
     pub(super) fn program(&mut self, program: &Program, comment: &Comment) {

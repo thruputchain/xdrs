@@ -1,6 +1,6 @@
 mod in_place;
 mod uninit_buf;
-use uninit_buf::*;
+use uninit_buf::UninitBuf;
 
 use std::hint::black_box;
 

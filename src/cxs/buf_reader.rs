@@ -4,9 +4,9 @@
 //! CXS-encoded XDR data from a byte slice.
 
 #[cfg(not(feature = "permissive"))]
-use super::limits::*;
+use super::limits::{IH_MAX, IH_MIN};
 
-use crate::serialize::reader::*;
+use crate::serialize::reader::{ReadError, ReadResult, Reader};
 
 /// Read CXS-encoded XDR data from a byte slice.
 ///

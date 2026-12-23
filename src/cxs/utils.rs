@@ -3,10 +3,10 @@
 //! This module provides high-level functions for encoding and decoding XDR
 //! data using the CXS (Compact XDR Serialization) format.
 
-use crate::cxs::buf_reader::*;
-use crate::cxs::into_buf_writer::*;
-use crate::cxs::unchecked_buf_writer::*;
-use crate::*;
+use crate::cxs::buf_reader::BufReader;
+use crate::cxs::into_buf_writer::IntoBufWriter;
+use crate::cxs::unchecked_buf_writer::UncheckedBufWriter;
+use crate::{ReadError, ReadResult, ReadXDR, WriteResult, WriteXDR, read_xdr};
 use core::mem::MaybeUninit as MU;
 
 /// Decodes CXS-encoded XDR data from a byte slice.
@@ -86,8 +86,8 @@ pub fn encode_into<T: WriteXDR + ?Sized>(value: &T, buf: &mut [MU<u8>]) -> Write
 ///   must not be longer than `MAX`), since a violation would make the
 ///   encoding exceed any precomputed size bound. This includes the implicit
 ///   `u32::MAX` upper limit on variable-length arrays and strings: the
-///   checked path returns [`WriteError::InvalidArrayLength`] for lengths
-///   exceeding `u32::MAX`; the unchecked path only `debug_assert!`s this.
+///   checked path returns [`WriteError::InvalidArrayLength`](crate::WriteError::InvalidArrayLength)
+///   for lengths exceeding `u32::MAX`; the unchecked path only `debug_assert!`s this.
 ///
 /// Violations are caught by `debug_assert!` in debug builds; in release
 /// builds they are undefined behavior.
@@ -122,8 +122,8 @@ where
 
 #[cfg(feature = "alloc")]
 mod utils_alloc {
-    use crate::cxs::buf_writer::*;
-    use crate::*;
+    use crate::cxs::buf_writer::BufWriter;
+    use crate::{WriteResult, WriteXDR};
     use alloc::vec::Vec;
 
     /// Encodes a value as CXS-encoded XDR data, returning an owned vector.
