@@ -42,6 +42,10 @@ impl<'a> IntoBufWriter<'a> {
     where
         'a: 's,
     {
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "two slice lengths cannot overflow a `usize`"
+        )]
         let extent = self.written + len;
         if extent > self.buf.len() {
             return Err(WriteError::SpaceExhausted);
@@ -61,9 +65,7 @@ impl<'a> IntoBufWriter<'a> {
 impl<'a> Put for IntoBufWriter<'a> {
     #[inline]
     fn put_byte(&mut self, b: u8) -> WriteResult<()> {
-        let p = self.reserve(1)?;
-        p[0].write(b);
-        Ok(())
+        self.put_bytes(&[b])
     }
 
     #[inline]

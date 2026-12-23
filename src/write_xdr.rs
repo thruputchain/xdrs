@@ -194,10 +194,9 @@ impl<T: WriteXDR, const N: usize> WriteXDR for [T; N] {
 
 impl<T: WriteXDR> WriteXDR for [T] {
     fn write_xdr<F, W: Writer<F>>(&self, w: &mut W) -> WriteResult<()> {
-        if self.len() > u32::MAX as usize {
+        let Ok(len) = u32::try_from(self.len()) else {
             return Err(WriteError::InvalidArrayLength);
-        }
-        let len = self.len() as u32;
+        };
         w.write_u32(len)?;
 
         for elt in self {
@@ -206,6 +205,10 @@ impl<T: WriteXDR> WriteXDR for [T] {
         Ok(())
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the caller guarantees that the length fits"
+    )]
     unsafe fn write_xdr_unchecked<F, W: WriterUnchecked<F>>(&self, w: &mut W) {
         debug_assert!(self.len() <= u32::MAX as usize);
         // SAFETY: the caller guarantees space for the length prefix and
@@ -282,7 +285,7 @@ impl WriteXDR for () {
 
 impl WriteXDR for Infallible {
     fn write_xdr<F, W: Writer<F>>(&self, _w: &mut W) -> WriteResult<()> {
-        unreachable!()
+        match *self {}
     }
 
     unsafe fn write_xdr_unchecked<F, W: WriterUnchecked<F>>(&self, _w: &mut W) {

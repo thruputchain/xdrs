@@ -3,7 +3,7 @@
 //! This module provides [`BufWriter`], which implements [`Writer`](crate::Writer)
 //! for writing TXS-encoded XDR data to a growable buffer.
 
-use super::put::Put;
+use super::put::{Put, padding};
 use crate::serialize::writer::{WriteError, WriteResult};
 
 use alloc::{vec, vec::Vec};
@@ -94,49 +94,46 @@ impl Put for BufWriter {
         Ok(())
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        reason = "the caller checks that the length fits"
+    )]
     #[inline]
     fn put_opaque_variable(&mut self, bytes: &[u8]) -> WriteResult<()> {
         debug_assert!(bytes.len() <= u32::MAX as usize);
 
         let len = bytes.len();
-        let rem = if len.is_multiple_of(4) {
-            0
-        } else {
-            4 - len % 4
-        };
-        let size = 4 + len + rem;
+        let pad = padding(len);
+        let size = 4 + len + pad.len();
         debug_assert!(size.is_multiple_of(4));
 
         self.0.reserve(size);
 
-        static PAD: [u8; 3] = [0; 3];
-
         self.0.extend_from_slice(&(len as u32).to_be_bytes());
         self.0.extend_from_slice(bytes);
-        self.0.extend_from_slice(&PAD[0..rem]);
+        self.0.extend_from_slice(pad);
 
         Ok(())
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "a slice length leaves room for padding"
+    )]
     #[inline]
     fn put_opaque_fixed(&mut self, bytes: &[u8]) -> WriteResult<()> {
         debug_assert!(bytes.len() <= u32::MAX as usize);
 
         let len = bytes.len();
-        let rem = if len.is_multiple_of(4) {
-            0
-        } else {
-            4 - len % 4
-        };
-        let size = len + rem;
+        let pad = padding(len);
+        let size = len + pad.len();
         debug_assert!(size.is_multiple_of(4));
 
         self.0.reserve(size);
 
-        static PAD: [u8; 3] = [0; 3];
-
         self.0.extend_from_slice(bytes);
-        self.0.extend_from_slice(&PAD[0..rem]);
+        self.0.extend_from_slice(pad);
 
         Ok(())
     }

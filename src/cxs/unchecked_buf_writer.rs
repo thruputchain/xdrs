@@ -51,6 +51,10 @@ impl<'a> UncheckedBufWriter<'a> {
     where
         'a: 's,
     {
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "the caller guarantees that the sum is in bounds"
+        )]
         let extent = self.written + len;
         debug_assert!(
             extent <= self.buf.len(),

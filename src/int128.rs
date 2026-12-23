@@ -10,7 +10,7 @@ const _: () = {
         fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
             let highbits: i64 = read_xdr(r)?;
             let lowbits: u64 = read_xdr(r)?;
-            let i: i128 = ((highbits as i128) << 64) | (lowbits as i128);
+            let i: i128 = (i128::from(highbits) << 64) | i128::from(lowbits);
 
             Ok(i)
         }
@@ -21,7 +21,7 @@ const _: () = {
         fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
             let highbits: u64 = read_xdr(r)?;
             let lowbits: u64 = read_xdr(r)?;
-            let u: u128 = ((highbits as u128) << 64) | (lowbits as u128);
+            let u: u128 = (u128::from(highbits) << 64) | u128::from(lowbits);
 
             Ok(u)
         }
@@ -37,7 +37,7 @@ const _: () = {
         #[inline]
         fn write_xdr<F, W: Writer<F>>(&self, w: &mut W) -> WriteResult<()> {
             let highbits = (*self >> 64) as i64;
-            let lowbits = (*self & 0xffffffffffffffff) as u64;
+            let lowbits = (self.cast_unsigned() & 0xffffffffffffffff) as u64;
 
             write_xdr(&highbits, w)?;
             write_xdr(&lowbits, w)
@@ -46,7 +46,7 @@ const _: () = {
         #[inline]
         unsafe fn write_xdr_unchecked<F, W: WriterUnchecked<F>>(&self, w: &mut W) {
             let highbits = (*self >> 64) as i64;
-            let lowbits = (*self & 0xffffffffffffffff) as u64;
+            let lowbits = (self.cast_unsigned() & 0xffffffffffffffff) as u64;
 
             // SAFETY: the caller guarantees space for both halves.
             unsafe {

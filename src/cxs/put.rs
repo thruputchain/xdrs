@@ -48,11 +48,11 @@ where
 
     // inline here slows down benchmarks
     fn write_opaque_variable(&mut self, bytes: &[u8]) -> WriteResult<()> {
-        if bytes.len() > u32::MAX as usize {
+        let Ok(len) = u32::try_from(bytes.len()) else {
             return Err(WriteError::InvalidArrayLength);
-        }
+        };
 
-        self.write_u32(bytes.len() as u32)?;
+        self.write_u32(len)?;
         self.put_bytes(bytes)
     }
 
@@ -63,79 +63,79 @@ where
 
     #[inline]
     fn write_i64(&mut self, n: i64) -> WriteResult<()> {
-        if n > i32::MAX as i64 || n < i32::MIN as i64 {
+        if let Ok(n) = i32::try_from(n) {
+            self.write_i32(n)
+        } else {
             // Use the 8-byte representation
             let h = V_MULTIBYTE | S_8BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]];
             self.put_bytes(&combined)
-        } else {
-            self.write_i32(n as i32)
         }
     }
 
     #[inline]
     fn write_i32(&mut self, n: i32) -> WriteResult<()> {
-        if n > i16::MAX as i32 || n < i16::MIN as i32 {
+        if let Ok(n) = i16::try_from(n) {
+            self.write_i16(n)
+        } else {
             // use 4-byte repr
             let h = V_MULTIBYTE | S_4BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1], b[2], b[3]];
             self.put_bytes(&combined)
-        } else {
-            self.write_i16(n as i16)
         }
     }
 
     #[inline]
     fn write_i16(&mut self, n: i16) -> WriteResult<()> {
-        if n > i8::MAX as i16 || n < i8::MIN as i16 {
+        if let Ok(n) = i8::try_from(n) {
+            write_i8(self, n)
+        } else {
             // use 2-byte repr
             let h = V_MULTIBYTE | S_2BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1]];
             self.put_bytes(&combined)
-        } else {
-            write_i8(self, n as i8)
         }
     }
 
     #[inline]
     fn write_u64(&mut self, n: u64) -> WriteResult<()> {
-        if n > u32::MAX as u64 {
+        if let Ok(n) = u32::try_from(n) {
+            self.write_u32(n)
+        } else {
             // Use 8-byte representation
             let h = V_MULTIBYTE | S_8BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]];
             self.put_bytes(&combined)
-        } else {
-            self.write_u32(n as u32)
         }
     }
 
     #[inline]
     fn write_u32(&mut self, n: u32) -> WriteResult<()> {
-        if n > u16::MAX as u32 {
+        if let Ok(n) = u16::try_from(n) {
+            self.write_u16(n)
+        } else {
             // Use 4-byte representation
             let h = V_MULTIBYTE | S_4BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1], b[2], b[3]];
             self.put_bytes(&combined)
-        } else {
-            self.write_u16(n as u16)
         }
     }
 
     #[inline]
     fn write_u16(&mut self, n: u16) -> WriteResult<()> {
-        if n > u8::MAX as u16 {
+        if let Ok(n) = u8::try_from(n) {
+            write_u8(self, n)
+        } else {
             // Use 2-byte representation
             let h = V_MULTIBYTE | S_2BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1]];
             self.put_bytes(&combined)
-        } else {
-            write_u8(self, n as u8)
         }
     }
 
@@ -186,7 +186,7 @@ where
     if !(IH_MIN..=IH_MAX).contains(&n) {
         // Use the 1-byte repr
         let h = V_MULTIBYTE | S_1BYTE;
-        let combined = [h, n as u8];
+        let combined = [h, n.cast_unsigned()];
         p.put_bytes(&combined)
     } else {
         // Represent this small, signed number in the header-byte with 6-bit,
@@ -238,6 +238,10 @@ where
     #[inline]
     unsafe fn write_opaque_padding(&mut self, _len: usize) {}
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the caller guarantees that the length fits"
+    )]
     unsafe fn write_opaque_variable(&mut self, bytes: &[u8]) {
         debug_assert!(bytes.len() <= u32::MAX as usize);
         // SAFETY: forwarded caller contract.
@@ -255,91 +259,91 @@ where
 
     #[inline]
     unsafe fn write_i64(&mut self, n: i64) {
-        if n > i32::MAX as i64 || n < i32::MIN as i64 {
+        if let Ok(n) = i32::try_from(n) {
+            // SAFETY: forwarded caller contract.
+            unsafe { self.write_i32(n) }
+        } else {
             // Use the 8-byte representation
             let h = V_MULTIBYTE | S_8BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]];
             // SAFETY: forwarded caller contract.
             unsafe { self.put_bytes(&combined) }
-        } else {
-            // SAFETY: forwarded caller contract.
-            unsafe { self.write_i32(n as i32) }
         }
     }
 
     #[inline]
     unsafe fn write_i32(&mut self, n: i32) {
-        if n > i16::MAX as i32 || n < i16::MIN as i32 {
+        if let Ok(n) = i16::try_from(n) {
+            // SAFETY: forwarded caller contract.
+            unsafe { self.write_i16(n) }
+        } else {
             // use 4-byte repr
             let h = V_MULTIBYTE | S_4BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1], b[2], b[3]];
             // SAFETY: forwarded caller contract.
             unsafe { self.put_bytes(&combined) }
-        } else {
-            // SAFETY: forwarded caller contract.
-            unsafe { self.write_i16(n as i16) }
         }
     }
 
     #[inline]
     unsafe fn write_i16(&mut self, n: i16) {
-        if n > i8::MAX as i16 || n < i8::MIN as i16 {
+        if let Ok(n) = i8::try_from(n) {
+            // SAFETY: forwarded caller contract.
+            unsafe { write_i8_unchecked(self, n) }
+        } else {
             // use 2-byte repr
             let h = V_MULTIBYTE | S_2BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1]];
             // SAFETY: forwarded caller contract.
             unsafe { self.put_bytes(&combined) }
-        } else {
-            // SAFETY: forwarded caller contract.
-            unsafe { write_i8_unchecked(self, n as i8) }
         }
     }
 
     #[inline]
     unsafe fn write_u64(&mut self, n: u64) {
-        if n > u32::MAX as u64 {
+        if let Ok(n) = u32::try_from(n) {
+            // SAFETY: forwarded caller contract.
+            unsafe { self.write_u32(n) }
+        } else {
             // Use 8-byte representation
             let h = V_MULTIBYTE | S_8BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]];
             // SAFETY: forwarded caller contract.
             unsafe { self.put_bytes(&combined) }
-        } else {
-            // SAFETY: forwarded caller contract.
-            unsafe { self.write_u32(n as u32) }
         }
     }
 
     #[inline]
     unsafe fn write_u32(&mut self, n: u32) {
-        if n > u16::MAX as u32 {
+        if let Ok(n) = u16::try_from(n) {
+            // SAFETY: forwarded caller contract.
+            unsafe { self.write_u16(n) }
+        } else {
             // Use 4-byte representation
             let h = V_MULTIBYTE | S_4BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1], b[2], b[3]];
             // SAFETY: forwarded caller contract.
             unsafe { self.put_bytes(&combined) }
-        } else {
-            // SAFETY: forwarded caller contract.
-            unsafe { self.write_u16(n as u16) }
         }
     }
 
     #[inline]
     unsafe fn write_u16(&mut self, n: u16) {
-        if n > u8::MAX as u16 {
+        if let Ok(n) = u8::try_from(n) {
+            // SAFETY: forwarded caller contract.
+            unsafe { write_u8_unchecked(self, n) }
+        } else {
             // Use 2-byte representation
             let h = V_MULTIBYTE | S_2BYTE;
             let b = n.to_le_bytes();
             let combined = [h, b[0], b[1]];
             // SAFETY: forwarded caller contract.
             unsafe { self.put_bytes(&combined) }
-        } else {
-            // SAFETY: forwarded caller contract.
-            unsafe { write_u8_unchecked(self, n as u8) }
         }
     }
 
@@ -392,7 +396,7 @@ where
     if !(IH_MIN..=IH_MAX).contains(&n) {
         // Use the 1-byte repr
         let h = V_MULTIBYTE | S_1BYTE;
-        let combined = [h, n as u8];
+        let combined = [h, n.cast_unsigned()];
         // SAFETY: forwarded caller contract.
         unsafe { p.put_bytes(&combined) }
     } else {

@@ -9,4 +9,11 @@ impl<const N: usize> ValidU32<N> {
     ///
     /// Accessing this constant will cause a compile error if `N > u32::MAX as usize`.
     pub(crate) const OK: () = assert!(N <= u32::MAX as usize, "N must fit in a u32",);
+
+    /// `N` as a `u32`.
+    #[expect(clippy::cast_possible_truncation, reason = "`OK` checks that `N` fits")]
+    pub(crate) const VALUE: u32 = {
+        let () = Self::OK;
+        N as u32
+    };
 }
