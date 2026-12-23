@@ -447,15 +447,15 @@ fn nested_structs(depth: usize) -> String {
 #[test]
 fn nesting_too_deep_is_an_error() {
     let namespaces = |depth| "namespace n {\n".repeat(depth) + &"}\n".repeat(depth);
-    parse(&nested_structs(64));
-    parse(&namespaces(64));
+    parse(&nested_structs(32));
+    parse(&namespaces(32));
     assert_eq!(
         errors(&nested_structs(10_000)),
-        "t.x:2:584: error: nested more than 64 levels deep\n",
+        "t.x:2:296: error: nested more than 32 levels deep\n",
     );
     assert_eq!(
         errors(&namespaces(10_000)),
-        "t.x:66:1: error: nested more than 64 levels deep\n",
+        "t.x:34:1: error: nested more than 32 levels deep\n",
     );
 }
 

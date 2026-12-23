@@ -25,7 +25,7 @@ const USAGE: &str = concat!(
   -o FILE                     write to FILE (`-` for standard output);
                               by default, file.rs in the current directory
   --max-depth N               let namespaces and inline structs and unions
-                              nest N deep (default 64)
+                              nest N deep (default 32)
   --recursive_type TYPE       box TYPE wherever it appears
   --rust-feature FEATURE      treat FEATURE as on, instead of gating on it
   --rust-no-feature FEATURE   treat FEATURE as off, leaving out what it gates
