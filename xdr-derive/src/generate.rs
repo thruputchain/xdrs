@@ -1,7 +1,7 @@
 use crate::attrs::{FieldAttrs, InputAttrs, discriminant_encoding, with_bound};
 use crate::util::{
-    FieldAccess, check_enum_repr, check_variants, err, find_default_variant, is_repr_packed,
-    modify_for_reader_impl, tmp_binding, token_reduce, variant_is_default,
+    FieldAccess, check_enum_repr, check_variants, err, find_default_variant, implicit_discriminant,
+    is_repr_packed, modify_for_reader_impl, tmp_binding, token_reduce, variant_is_default,
 };
 use darling::{FromDeriveInput, FromField};
 use proc_macro2::TokenStream;
@@ -295,7 +295,7 @@ fn discriminant_arm(index: usize, v: &syn::Variant, input: &syn::DeriveInput) ->
     let ty_ident = &input.ident;
     let var_bindings = var_bindings(&v.fields);
 
-    let variant_idx = index as i32;
+    let variant_idx = implicit_discriminant(index);
     let discriminant = if is_default_arm {
         // Use the default-arm value as the discriminant; the variant's own
         // Rust discriminant, if any, is only its in-memory tag.
@@ -393,7 +393,7 @@ fn named_field_bindings(fields: &syn::FieldsNamed) -> TokenStream {
 
 fn named_field_binding(index: usize, field: &syn::Field) -> TokenStream {
     let bind = tmp_binding(index);
-    let ident = field.ident.as_ref().unwrap();
+    let ident = &field.ident;
     quote! { #ident: #bind, }
 }
 
@@ -694,7 +694,7 @@ fn read_variant(
     input: &syn::DeriveInput,
     discrim_ty: &syn::Type,
 ) -> Result<TokenStream> {
-    let index = index_u as i32;
+    let index = implicit_discriminant(index_u);
     let is_default = variant_is_default(variant);
     let var_match = if is_default {
         quote! { _ }

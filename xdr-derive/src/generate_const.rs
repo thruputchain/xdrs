@@ -1,45 +1,13 @@
-use crate::attrs::discriminant_encoding;
+use crate::attrs::{ConstAttrs as Attrs, discriminant_encoding};
 use crate::util::{
-    FieldAccess, check_enum_repr, check_variants, err, tmp_binding, variant_is_default,
+    FieldAccess, check_enum_repr, check_variants, err, implicit_discriminant, tmp_binding,
+    variant_is_default,
 };
 use darling::{FromDeriveInput, FromField};
 use proc_macro2::TokenStream;
 use quote::quote;
 use std::collections::HashSet;
 use syn::Result;
-
-// The same `#[xdr(...)]` / `#[xdrs(...)]` namespaces as the other derives, so
-// `#[xdr(crate = "...")]` and the `into_type`/`via` rejection reach the const
-// derives too. Only the keys these derives act on are read; the rest belong to
-// ReadXDR/WriteXDR, which validate them.
-#[derive(Clone, Debug, Default, FromDeriveInput, FromField)]
-#[darling(attributes(xdr, xdrs), default, allow_unknown_fields)]
-struct Attrs {
-    pub into_type: Option<syn::Type>,
-    pub via: Option<syn::Type>,
-
-    #[darling(rename = "crate")]
-    pub krate: Option<syn::Path>,
-}
-
-impl Attrs {
-    fn crate_path(&self) -> syn::Path {
-        self.krate
-            .clone()
-            .unwrap_or_else(|| syn::parse_quote!(::xdrs))
-    }
-
-    fn check_no_conversion<S: syn::spanned::Spanned>(&self, item: &S) -> Result<()> {
-        if self.into_type.is_some() || self.via.is_some() {
-            err(
-                item,
-                "ConstWriteXDR does not support `into_type` or `via` attributes, \
-                 as the required conversions are not const-compatible.",
-            )?;
-        }
-        Ok(())
-    }
-}
 
 pub(crate) fn const_write_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let attrs = Attrs::from_derive_input(input)?;
@@ -291,7 +259,7 @@ fn trait_max_variant_expr(
     let mod_path = fmt.const_writer_path();
     let trait_path = fmt.trait_path();
 
-    let variant_idx = index as i32;
+    let variant_idx = implicit_discriminant(index);
     let discrim_bound = if is_default_arm {
         // The default arm's discriminant is a runtime value.
         quote! { #mod_path::max_size_discriminant(#encoding) }
@@ -315,6 +283,7 @@ fn trait_max_variant_expr(
     Ok(acc)
 }
 
+#[expect(clippy::unreachable, reason = "the range outlasts any set of names")]
 fn fresh_buf_size_ident(generics: &syn::Generics) -> syn::Ident {
     let used: HashSet<String> = generics
         .params
@@ -847,7 +816,7 @@ fn const_var_bindings(fields: &syn::Fields) -> TokenStream {
         syn::Fields::Named(fields) => {
             let bindings = fields.named.iter().enumerate().map(|(i, field)| {
                 let bind = tmp_binding(i);
-                let ident = field.ident.as_ref().unwrap();
+                let ident = &field.ident;
                 quote! { #ident: #bind, }
             });
             quote! { { #(#bindings)* } }
@@ -1201,7 +1170,7 @@ fn variant_discriminant(index: usize, v: &syn::Variant) -> TokenStream {
     if let Some((_, d)) = v.discriminant.as_ref() {
         quote! { #d }
     } else {
-        let variant_idx = index as i32;
+        let variant_idx = implicit_discriminant(index);
         quote! { #variant_idx }
     }
 }

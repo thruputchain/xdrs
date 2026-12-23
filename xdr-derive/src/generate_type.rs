@@ -1,46 +1,13 @@
+use crate::attrs::{CrateAttr, XdrDeriveAttrs as Attrs};
 use crate::util::{
-    check_enum_repr, check_variants, enum_is_fieldless, err, find_default_variant, option_tok,
-    variant_is_default,
+    check_enum_repr, check_variants, enum_is_fieldless, err, find_default_variant,
+    implicit_discriminant, option_tok, variant_is_default,
 };
 use darling::{FromDeriveInput, FromField, FromVariant};
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::Result;
 use syn::ext::IdentExt;
-
-#[derive(Clone, Debug, FromField, FromDeriveInput, FromVariant)]
-#[darling(attributes(xdr))]
-struct Attrs {
-    // The name for the XDR item, if different from the rust name
-    name: Option<String>,
-
-    // The name of the discriminant variable, if not "which"
-    discrim_var: Option<String>,
-
-    // A union's switch type, which must implement `SwitchType`.  When given,
-    // the union is declared as switched on that type, with case labels that
-    // the type supplies, instead of on a generated `{Name}Type` enum.
-    // (Renamed because `FromVariant` reserves a field named `discriminant`.)
-    #[darling(rename = "discriminant")]
-    switch_ty: Option<syn::Type>,
-
-    // The encoding derives' `bound`. It adds impl bounds only, so it does not
-    // change the XDR definition.
-    #[allow(dead_code)]
-    bound: Option<darling::util::Ignored>,
-
-    // The encoding derives' `untrusted`. It changes which Rust type decodes,
-    // not the XDR definition.
-    #[allow(dead_code)]
-    untrusted: Option<darling::util::Ignored>,
-}
-
-#[derive(Clone, Debug, Default, FromDeriveInput)]
-#[darling(attributes(xdrs), default, allow_unknown_fields)]
-struct CrateAttr {
-    #[darling(rename = "crate")]
-    krate: Option<syn::Path>,
-}
 
 /// The XDR name of an item: its `#[xdr(name)]`, or else its Rust name,
 /// without any `r#`.
@@ -379,7 +346,7 @@ fn switch_case_spec(
         return Ok(None);
     }
 
-    let index = index as i32;
+    let index = implicit_discriminant(index);
     let tag = match variant.discriminant.as_ref() {
         Some((_, expr)) => quote! { #expr },
         None => quote! { #index },
@@ -405,7 +372,7 @@ fn variant_fields_decl(variant: &syn::Variant) -> Result<TokenStream> {
                 return Ok(quote! { __xdrs::Declaration::Void });
             }
 
-            let mut decls = fields_named.named.iter().map(|field| {
+            let decls = fields_named.named.iter().map(|field| {
                 let field_ty = &field.ty;
                 let attrs = Attrs::from_field(field)?;
                 let field_name = attrs.name.unwrap_or_else(|| {
@@ -415,8 +382,8 @@ fn variant_fields_decl(variant: &syn::Variant) -> Result<TokenStream> {
                 });
                 Ok(quote! { <#field_ty as __xdrs::Declare>::declare(__xdrs::ident(#field_name)) })
             }).collect::<Result<Vec<_>>>()?;
-            if decls.len() == 1 {
-                Ok(decls.pop().unwrap())
+            if let [decl] = decls.as_slice() {
+                Ok(decl.clone())
             } else {
                 Ok(quote! {
                     __xdrs::declare_type(#variant_name,
@@ -425,9 +392,9 @@ fn variant_fields_decl(variant: &syn::Variant) -> Result<TokenStream> {
             }
         }
         syn::Fields::Unnamed(fields_unnamed) => {
-            if fields_unnamed.unnamed.is_empty() {
+            let Some(first) = fields_unnamed.unnamed.first() else {
                 return Ok(quote! { __xdrs::Declaration::Void });
-            }
+            };
 
             let decls = fields_unnamed.unnamed.iter().enumerate().map(|(i, field)| {
                 let field_ty = &field.ty;
@@ -435,7 +402,7 @@ fn variant_fields_decl(variant: &syn::Variant) -> Result<TokenStream> {
                 quote! { <#field_ty as __xdrs::Declare>::declare(__xdrs::ident(#field_name)) }
             });
             if decls.len() == 1 {
-                let field_ty = &fields_unnamed.unnamed[0].ty;
+                let field_ty = &first.ty;
                 Ok(quote! { <#field_ty as __xdrs::Declare>::declare(__xdrs::ident(#variant_name)) })
             } else {
                 Ok(quote! {
@@ -468,8 +435,8 @@ fn default_variant_payload_decl(variant: &syn::Variant) -> Result<TokenStream> {
                     Ok(quote! { <#field_ty as __xdrs::Declare>::declare(__xdrs::ident(#field_name)) })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            if decls.len() == 1 {
-                Ok(decls.into_iter().next().unwrap())
+            if let [decl] = decls.as_slice() {
+                Ok(decl.clone())
             } else {
                 Ok(quote! {
                     __xdrs::declare_type(#variant_name,
@@ -479,9 +446,9 @@ fn default_variant_payload_decl(variant: &syn::Variant) -> Result<TokenStream> {
         }
         syn::Fields::Unnamed(fields_unnamed) => {
             let payload_fields: Vec<_> = fields_unnamed.unnamed.iter().skip(1).collect();
-            if payload_fields.is_empty() {
+            let Some(first) = payload_fields.first() else {
                 return Ok(quote! { __xdrs::declare_void() });
-            }
+            };
             let variant_name = variant.ident.unraw().to_string().to_lowercase();
             let decls: Vec<_> = payload_fields
                 .iter()
@@ -493,7 +460,7 @@ fn default_variant_payload_decl(variant: &syn::Variant) -> Result<TokenStream> {
                 })
                 .collect();
             if decls.len() == 1 {
-                let field_ty = &payload_fields[0].ty;
+                let field_ty = &first.ty;
                 Ok(quote! { <#field_ty as __xdrs::Declare>::declare(__xdrs::ident(#variant_name)) })
             } else {
                 Ok(quote! {
@@ -530,7 +497,7 @@ fn declare_enum_variant(index: usize, variant: &syn::Variant) -> Result<TokenStr
     let attrs = Attrs::from_variant(variant)?;
     let ident = xdr_name(&attrs, &variant.ident);
 
-    let index = index as i32;
+    let index = implicit_discriminant(index);
     let index_expr = quote! { #index };
     let discriminant_expr = variant
         .discriminant

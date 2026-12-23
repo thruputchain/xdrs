@@ -63,6 +63,74 @@ pub(crate) struct VariantAttrs {
     pub default_variant: bool,
 }
 
+// The same `#[xdr(...)]` / `#[xdrs(...)]` namespaces as the other derives, so
+// `#[xdr(crate = "...")]` and the `into_type`/`via` rejection reach the const
+// derives too. Only the keys these derives act on are read; the rest belong to
+// ReadXDR/WriteXDR, which validate them.
+#[derive(Clone, Debug, Default, FromDeriveInput, FromField)]
+#[darling(attributes(xdr, xdrs), default, allow_unknown_fields)]
+pub(crate) struct ConstAttrs {
+    pub into_type: Option<syn::Type>,
+    pub via: Option<syn::Type>,
+
+    #[darling(rename = "crate")]
+    pub krate: Option<syn::Path>,
+}
+
+impl ConstAttrs {
+    pub(crate) fn crate_path(&self) -> syn::Path {
+        self.krate
+            .clone()
+            .unwrap_or_else(|| syn::parse_quote!(::xdrs))
+    }
+
+    pub(crate) fn check_no_conversion<S: syn::spanned::Spanned>(&self, item: &S) -> Result<()> {
+        if self.into_type.is_some() || self.via.is_some() {
+            err(
+                item,
+                "ConstWriteXDR does not support `into_type` or `via` attributes, \
+                 as the required conversions are not const-compatible.",
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// The `#[xdr(...)]` attributes that `#[derive(XDR)]` reads.
+#[derive(Clone, Debug, FromField, FromDeriveInput, FromVariant)]
+#[darling(attributes(xdr))]
+pub(crate) struct XdrDeriveAttrs {
+    // The name for the XDR item, if different from the rust name
+    pub name: Option<String>,
+
+    // The name of the discriminant variable, if not "which"
+    pub discrim_var: Option<String>,
+
+    // A union's switch type, which must implement `SwitchType`.  When given,
+    // the union is declared as switched on that type, with case labels that
+    // the type supplies, instead of on a generated `{Name}Type` enum.
+    // (Renamed because `FromVariant` reserves a field named `discriminant`.)
+    #[darling(rename = "discriminant")]
+    pub switch_ty: Option<syn::Type>,
+
+    // The encoding derives' `bound`. It adds impl bounds only, so it does not
+    // change the XDR definition.
+    #[allow(dead_code)]
+    pub bound: Option<darling::util::Ignored>,
+
+    // The encoding derives' `untrusted`. It changes which Rust type decodes,
+    // not the XDR definition.
+    #[allow(dead_code)]
+    pub untrusted: Option<darling::util::Ignored>,
+}
+
+#[derive(Clone, Debug, Default, FromDeriveInput)]
+#[darling(attributes(xdrs), default, allow_unknown_fields)]
+pub(crate) struct CrateAttr {
+    #[darling(rename = "crate")]
+    pub krate: Option<syn::Path>,
+}
+
 impl InputAttrs {
     /// The union's switch type: the `discriminant` attribute, or `i32`.
     pub(crate) fn discriminant_type(&self) -> syn::Type {

@@ -133,6 +133,10 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+#[expect(
+    clippy::unreachable,
+    reason = "darling's derives expand to `unreachable!`"
+)]
 mod attrs;
 mod generate;
 mod generate_const;

@@ -22,6 +22,19 @@ fn xdr_crate_attribute_sets_the_path() {
 }
 
 #[test]
+fn an_unknown_variant_attribute_is_an_error() {
+    let input: syn::DeriveInput = syn::parse_quote! {
+        #[repr(i32)]
+        enum E {
+            #[xdr(defualt_variant)]
+            A,
+        }
+    };
+    let error = const_write_xdr(&input).unwrap_err().to_string();
+    assert!(error.contains("defualt_variant"), "{error}");
+}
+
+#[test]
 fn xdr_conversion_attributes_are_rejected() {
     let input: syn::DeriveInput = syn::parse_quote! {
         struct S {

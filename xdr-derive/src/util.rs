@@ -128,10 +128,24 @@ pub(crate) fn variant_is_fieldless(v: &syn::Variant) -> bool {
 /// variant `Default(d, ..)` is encoded where `d` matches a concrete arm,
 /// the reader will decode it as that concrete variant — not as `Default`.
 /// Callers are responsible for avoiding this overlap.
+#[expect(
+    clippy::expect_used,
+    reason = "every enum derive calls `check_variants` first, which returns this error"
+)]
 pub(crate) fn variant_is_default(v: &syn::Variant) -> bool {
-    let attrs = VariantAttrs::from_variant(v).unwrap();
+    let attrs = VariantAttrs::from_variant(v).expect("`check_variants` parsed these attributes");
 
     attrs.default_variant
+}
+
+/// The discriminant of a variant that gives none: its zero-based index.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "no enum has 2^31 variants"
+)]
+pub(crate) fn implicit_discriminant(index: usize) -> i32 {
+    index as i32
 }
 
 pub(crate) fn enum_is_fieldless(e: &syn::DataEnum) -> bool {
@@ -144,6 +158,10 @@ pub(crate) fn find_default_variant(item: &syn::DataEnum) -> Option<&syn::Variant
 
 pub(crate) fn check_variants(input: &syn::DeriveInput, item: &syn::DataEnum) -> Result<()> {
     let variants = &item.variants;
+    for v in variants {
+        VariantAttrs::from_variant(v)?;
+    }
+
     let default_variant = item.variants.iter().find(|v| variant_is_default(v));
 
     let n_variants = variants.iter().count();
@@ -154,6 +172,10 @@ pub(crate) fn check_variants(input: &syn::DeriveInput, item: &syn::DataEnum) -> 
         .filter(|v| v.discriminant.is_some() && !variant_is_default(v))
         .count();
     let n_default = if default_variant.is_some() { 1 } else { 0 };
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "explicit and default variants are disjoint subsets of the variants"
+    )]
     let n_implicit = n_variants - n_explicit - n_default;
 
     if n_explicit > 0 && n_implicit > 0 {
