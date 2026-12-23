@@ -114,12 +114,10 @@ impl<const MAX: u32> core::str::FromStr for BytesM<MAX> {
 /// Decode a single ASCII hex digit (`0-9`, `a-f`, `A-F`) to its 0-15 value.
 #[cfg(feature = "alloc")]
 pub(crate) fn hex_digit(b: u8) -> core::result::Result<u8, Error> {
-    match b {
-        b'0'..=b'9' => Ok(b - b'0'),
-        b'a'..=b'f' => Ok(b - b'a' + 10),
-        b'A'..=b'F' => Ok(b - b'A' + 10),
-        _ => Err(Error::InvalidHex),
-    }
+    char::from(b)
+        .to_digit(16)
+        .and_then(|digit| u8::try_from(digit).ok())
+        .ok_or(Error::InvalidHex)
 }
 
 impl<const MAX: u32> core::fmt::Debug for BytesM<MAX> {
