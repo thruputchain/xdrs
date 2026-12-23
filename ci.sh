@@ -58,6 +58,9 @@ cargo test --locked --doc --features "alloc,derive,repr,ns"
 
 cargo clippy --locked --workspace --all-features --all-targets
 
+# strict lints (.cargo/config.toml)
+cargo clippy-strict
+
 # RPC crates (rpc/) deny clippy warnings outright
 cargo clippy --all-targets --locked \
     -p thruput-rpc-api -p thruput-rpc-driver -p rpc-smoke -p rpc-api-fixture -p bench-compare \
