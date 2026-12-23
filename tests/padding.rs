@@ -22,13 +22,13 @@ fn txs_accepts_zero_padding_1_2_3_bytes() {
 #[cfg(not(feature = "permissive"))]
 fn txs_rejects_non_zero_padding_1_2_3_bytes() {
     let e1 = txs::decode::<&[u8]>(&hex!("00000001aaff0000")).unwrap_err();
-    assert!(matches!(e1, ReadError::NonZeroPadding));
+    assert!(matches!(e1, ReadError::InvalidEncoding(_)));
 
     let e2 = txs::decode::<&[u8]>(&hex!("00000002aabb00ff")).unwrap_err();
-    assert!(matches!(e2, ReadError::NonZeroPadding));
+    assert!(matches!(e2, ReadError::InvalidEncoding(_)));
 
     let e3 = txs::decode::<&[u8]>(&hex!("00000003aabbccff")).unwrap_err();
-    assert!(matches!(e3, ReadError::NonZeroPadding));
+    assert!(matches!(e3, ReadError::InvalidEncoding(_)));
 }
 
 #[test]

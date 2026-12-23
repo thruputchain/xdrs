@@ -46,12 +46,12 @@ fn assert_diagnostics(errors: &[ReadError; 10]) {
     assert!(matches!(errors[1], ReadError::SourceRemaining { .. }));
     assert!(matches!(errors[2], ReadError::InvalidHeaderByte { .. }));
     assert!(matches!(errors[3], ReadError::IntegerOutOfRange));
-    assert!(matches!(errors[4], ReadError::BadBool));
+    assert!(matches!(errors[4], ReadError::InvalidEncoding(why) if why.contains("bool")));
     assert!(matches!(errors[5], ReadError::BadDiscriminator(2)));
     assert!(matches!(errors[6], ReadError::MaxLengthExceeded));
-    assert!(matches!(errors[7], ReadError::NonZeroPadding));
-    assert!(matches!(errors[8], ReadError::BadUTF8));
-    assert!(matches!(errors[9], ReadError::NotMinimalEncoding));
+    assert!(matches!(errors[7], ReadError::InvalidEncoding(why) if why.contains("padding")));
+    assert!(matches!(errors[8], ReadError::InvalidEncoding(why) if why.contains("UTF-8")));
+    assert!(matches!(errors[9], ReadError::InvalidEncoding(why) if why.contains("minimal")));
 }
 
 #[cfg(all(not(feature = "detailed-errors"), not(feature = "permissive")))]

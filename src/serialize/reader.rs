@@ -68,7 +68,7 @@ pub unsafe trait Reader<'r>: Sized {
         match self.read_i32()? {
             0 => Ok(false),
             1 => Ok(true),
-            _ => Err(ReadError::bad_bool()),
+            _ => Err(ReadError::invalid_encoding("a bool other than 0 or 1")),
         }
     }
 
@@ -185,9 +185,6 @@ pub enum ReadError {
     /// The decoded integer does not fit in the target integer type.
     IntegerOutOfRange,
 
-    /// A decoded boolean was neither 0 (`FALSE`) nor 1 (`TRUE`).
-    BadBool,
-
     /// A decoded union discriminant did not match any known variant.
     BadDiscriminator(i32),
 
@@ -195,16 +192,9 @@ pub enum ReadError {
     /// variable-length array, opaque data, or string.
     MaxLengthExceeded,
 
-    /// A TXS padding byte was non-zero (rejected unless feature
-    /// `permissive` is enabled).
-    NonZeroPadding,
-
-    /// A decoded string was not valid UTF-8.
-    BadUTF8,
-
-    /// A CXS integer was not encoded in the minimal number of bytes
-    /// (rejected unless feature `permissive` is enabled).
-    NotMinimalEncoding,
+    /// The bytes read do not encode a value of the type, for the reason
+    /// given. Feature `permissive` accepts some that are otherwise rejected.
+    InvalidEncoding(&'static str),
 }
 
 /// An error that occurred while reading XDR data.
@@ -277,19 +267,6 @@ impl ReadError {
 
     #[doc(hidden)]
     #[inline]
-    pub fn bad_bool() -> Self {
-        #[cfg(feature = "detailed-errors")]
-        {
-            Self::BadBool
-        }
-        #[cfg(not(feature = "detailed-errors"))]
-        {
-            Self
-        }
-    }
-
-    #[doc(hidden)]
-    #[inline]
     pub fn bad_discriminator(discriminant: i32) -> Self {
         #[cfg(feature = "detailed-errors")]
         {
@@ -317,39 +294,14 @@ impl ReadError {
 
     #[doc(hidden)]
     #[inline]
-    pub fn non_zero_padding() -> Self {
+    pub fn invalid_encoding(reason: &'static str) -> Self {
         #[cfg(feature = "detailed-errors")]
         {
-            Self::NonZeroPadding
+            Self::InvalidEncoding(reason)
         }
         #[cfg(not(feature = "detailed-errors"))]
         {
-            Self
-        }
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn bad_utf8() -> Self {
-        #[cfg(feature = "detailed-errors")]
-        {
-            Self::BadUTF8
-        }
-        #[cfg(not(feature = "detailed-errors"))]
-        {
-            Self
-        }
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn not_minimal_encoding() -> Self {
-        #[cfg(feature = "detailed-errors")]
-        {
-            Self::NotMinimalEncoding
-        }
-        #[cfg(not(feature = "detailed-errors"))]
-        {
+            let _ = reason;
             Self
         }
     }
@@ -371,12 +323,9 @@ impl core::fmt::Display for ReadError {
             }
             ReadError::InvalidHeaderByte { h } => write!(f, "invalid header byte: 0x{h:02x}"),
             ReadError::IntegerOutOfRange => write!(f, "decoded integer out of range"),
-            ReadError::BadBool => write!(f, "bad bool value"),
             ReadError::BadDiscriminator(d) => write!(f, "unexpected discriminator value: {d}"),
             ReadError::MaxLengthExceeded => write!(f, "length exceeds array maximum"),
-            ReadError::NonZeroPadding => write!(f, "non-zero XDR padding"),
-            ReadError::BadUTF8 => write!(f, "bad UTF8"),
-            ReadError::NotMinimalEncoding => write!(f, "not the minimal-size encoding"),
+            ReadError::InvalidEncoding(reason) => write!(f, "invalid encoding: {reason}"),
         }
     }
 }

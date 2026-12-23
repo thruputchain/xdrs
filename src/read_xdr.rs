@@ -36,6 +36,9 @@ use core::mem::MaybeUninit as MU;
 #[cfg(feature = "alloc")]
 use xdr_common::MAX_PREALLOC_BYTES;
 
+/// Why bytes read as a string are rejected.
+pub(crate) const NOT_UTF8: &str = "not UTF-8";
+
 struct PartialInitGuard<'a, T> {
     slice: &'a mut [MU<T>],
     initialized: usize,
@@ -532,7 +535,8 @@ impl<'r, const N: usize> ReadXDR<'r> for [u8; N] {
 impl<'r: 'a, 'a> ReadXDR<'r> for &'a str {
     fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
         let bytes: &'r [u8] = r.read_opaque_variable(u32::MAX)?;
-        let s: &'r str = str::from_utf8(bytes).map_err(|_| ReadError::bad_utf8())?;
+        let s: &'r str =
+            str::from_utf8(bytes).map_err(|_| ReadError::invalid_encoding(NOT_UTF8))?;
         Ok(s)
     }
 }
@@ -542,7 +546,7 @@ impl<'r: 'a, 'a> ReadXDR<'r> for &'a str {
 impl<'r> ReadXDR<'r> for alloc::string::String {
     fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
         let bytes = r.read_opaque_variable(u32::MAX)?;
-        let s = str::from_utf8(bytes).map_err(|_| ReadError::bad_utf8())?;
+        let s = str::from_utf8(bytes).map_err(|_| ReadError::invalid_encoding(NOT_UTF8))?;
         Ok(alloc::string::String::from(s))
     }
 }
@@ -554,10 +558,10 @@ impl<'r> ReadXDR<'r> for () {
 }
 
 /// There is no value to read, so this is always an error and consumes no
-/// input. It reports the discriminant 0, not knowing the one that led here.
+/// input.
 impl<'r> ReadXDR<'r> for Infallible {
     fn read_xdr<R: Reader<'r>>(_r: &mut R) -> ReadResult<Self> {
-        Err(ReadError::bad_discriminator(0))
+        Err(ReadError::invalid_encoding("the type has no values"))
     }
 }
 

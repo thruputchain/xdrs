@@ -141,10 +141,10 @@ impl<'a> BufReader<'a> {
 
                 if n > 0 {
                     if n < repr_min {
-                        return Err(ReadError::not_minimal_encoding());
+                        return Err(not_minimal());
                     }
                 } else if n > repr_max {
-                    return Err(ReadError::not_minimal_encoding());
+                    return Err(not_minimal());
                 }
             }
         } else {
@@ -221,7 +221,7 @@ impl<'a> BufReader<'a> {
                 let repr_min = N_BYTE_REPR_MIN[s as usize];
 
                 if uint < repr_min {
-                    return Err(ReadError::not_minimal_encoding());
+                    return Err(not_minimal());
                 }
             }
 
@@ -236,6 +236,12 @@ impl<'a> BufReader<'a> {
             Ok(u64::from(v))
         }
     }
+}
+
+#[cfg(not(feature = "permissive"))]
+#[inline]
+fn not_minimal() -> ReadError {
+    ReadError::invalid_encoding("not the minimal-size integer")
 }
 
 macro_rules! read_signed {

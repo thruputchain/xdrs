@@ -173,7 +173,7 @@ mod cxs {
         use xdrs::cxs;
         use xdrs::serialize::reader::ReadError;
 
-        // Helper to decode and check for NotMinimalEncoding error
+        // Helper to decode and check for an InvalidEncoding error
         #[cfg_attr(feature = "permissive", allow(dead_code))]
         fn expect_non_minimal_error<T: for<'r> xdrs::ReadXDR<'r> + std::fmt::Debug>(
             bytes: &[u8],
@@ -181,9 +181,9 @@ mod cxs {
         ) {
             let result: Result<T, _> = cxs::decode(bytes);
             match result {
-                Err(ReadError::NotMinimalEncoding) => {} // expected
-                Err(e) => panic!("{type_name}: expected NotMinimalEncoding error, got: {e:?}"),
-                Ok(v) => panic!("{type_name}: expected NotMinimalEncoding error, got value: {v:?}"),
+                Err(ReadError::InvalidEncoding(_)) => {} // expected
+                Err(e) => panic!("{type_name}: expected InvalidEncoding error, got: {e:?}"),
+                Ok(v) => panic!("{type_name}: expected InvalidEncoding error, got value: {v:?}"),
             }
         }
 

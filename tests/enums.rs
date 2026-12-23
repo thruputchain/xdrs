@@ -165,7 +165,10 @@ fn enum_bool_default_variant() {
     for bytes in [hex!("0000000200000005"), hex!("ffffffff00000005")] {
         let err = xdrs::txs::decode::<BoolResult>(&bytes).unwrap_err();
         #[cfg(feature = "detailed-errors")]
-        assert!(matches!(err, xdrs::ReadError::BadBool), "{err:?}");
+        assert!(
+            matches!(err, xdrs::ReadError::InvalidEncoding(_)),
+            "{err:?}"
+        );
         let _ = err;
     }
     assert!(xdrs::cxs::decode::<BoolResult>(&hex!("0205")).is_err());

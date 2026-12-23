@@ -108,7 +108,7 @@ unsafe impl<'r> Reader<'r> for BufReader<'r> {
 
         #[cfg(not(feature = "permissive"))]
         if unsafe { buf.get_unchecked(len..) }.iter().any(|&b| b != 0) {
-            return Err(ReadError::non_zero_padding());
+            return Err(ReadError::invalid_encoding("non-zero padding"));
         }
 
         Ok(payload)
