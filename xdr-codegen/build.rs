@@ -60,8 +60,8 @@ fn vcs_info_commit() -> Option<String> {
     // build of a checkout.
     let text = std::fs::read_to_string(path).ok()?;
     println!("cargo:rerun-if-changed={}", path.display());
-    let rest = &text[text.find("\"sha1\"")? + "\"sha1\"".len()..];
-    let start = rest.find('"')? + 1;
-    let len = rest[start..].find('"')?;
-    Some(rest[start..start + len].to_string())
+    let (_, rest) = text.split_once("\"sha1\"")?;
+    let (_, value) = rest.split_once('"')?;
+    let (sha1, _) = value.split_once('"')?;
+    Some(sha1.to_string())
 }

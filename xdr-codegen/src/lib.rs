@@ -60,16 +60,37 @@ pub struct Parsed {
     pub warnings: Vec<Diagnostic>,
 }
 
-/// Parses the text of a `.x` file.
+/// How to parse a file.
+#[derive(Clone, Debug)]
+pub struct ParseOptions {
+    /// How deep namespaces and inline structs and unions may nest. Deeper is
+    /// an error, where it could otherwise overflow the stack: a level takes
+    /// up to 16 KiB of it in an unoptimized build.
+    pub max_depth: usize,
+}
+
+impl Default for ParseOptions {
+    /// 32 levels.
+    fn default() -> Self {
+        Self { max_depth: 32 }
+    }
+}
+
+/// Parses the text of a `.x` file, with the default [`ParseOptions`].
 ///
 /// On failure, returns every diagnostic, errors and warnings, in source
 /// order. Lexical errors are all reported; parsing stops at the first
 /// syntax error. Duplicate type names, and the warnings about names and
 /// values, are reported only if the file parses.
 pub fn parse(src: &str) -> Result<Parsed, Vec<Diagnostic>> {
+    parse_with(src, &ParseOptions::default())
+}
+
+/// Parses the text of a `.x` file as [`parse`] does, with `options`.
+pub fn parse_with(src: &str, options: &ParseOptions) -> Result<Parsed, Vec<Diagnostic>> {
     let mut diags = Vec::new();
     let lexed = lexer::lex(src, &mut diags);
-    let items = parser::Parser::new(src, lexed.tokens, &mut diags).parse();
+    let items = parser::Parser::new(src, lexed.tokens, options.max_depth, &mut diags).parse();
     if let Some(items) = &items {
         check::check(items, &mut diags);
     }

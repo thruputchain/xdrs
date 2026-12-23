@@ -54,6 +54,11 @@
 //! );
 //! ```
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "offsets and columns are at most a small multiple of the size of the text"
+)]
+
 /// The width of one level of indentation.
 const STEP: usize = 2;
 
@@ -90,9 +95,9 @@ struct Formatter {
     stmt: Option<usize>,
     /// What the next `{` of this statement encloses.
     braces: Kind,
-    /// Inside a `/* */` comment begun on an earlier line: how far that line
-    /// moved.
-    comment: Option<isize>,
+    /// Inside a `/* */` comment begun on an earlier line: the indentation of
+    /// that line, before and after formatting.
+    comment: Option<(usize, usize)>,
     /// The column of the `//` comment after the code on the line above,
     /// before and after formatting.
     trailing: Option<(usize, usize)>,
@@ -131,7 +136,7 @@ impl Formatter {
         let scan = scan(body, self.comment.is_some());
         let first = scan.tokens.first().map(|&(_, token)| token);
         let indent = match (self.comment, trailing) {
-            (Some(moved), _) => old.saturating_add_signed(moved),
+            (Some((before, after)), _) => (old + after).saturating_sub(before),
             (None, Some((before, after))) if body.starts_with("//") && old == before => {
                 self.trailing = trailing;
                 after
@@ -150,7 +155,7 @@ impl Formatter {
             self.comment = None;
         }
         if scan.open {
-            self.comment = Some(indent as isize - old as isize);
+            self.comment = Some((old, indent));
         }
         self.emit(indent, body);
     }

@@ -60,6 +60,11 @@ impl Tok {
     /// # Panics
     ///
     /// If `text` is not exactly one keyword or punctuation character.
+    #[expect(
+        clippy::panic,
+        clippy::indexing_slicing,
+        reason = "`text` is written in the parser's code, and a match is not empty and has its rule in `RULES`"
+    )]
     pub(crate) fn literal(text: &str) -> Tok {
         match longest_match(&RULES_DFA, text, 0) {
             Some((rule, len)) if len == text.len() => match RULES[rule].0 {
@@ -187,6 +192,7 @@ const UNEXPECTED: &str = r"(?s:.)[^\n \t;]*";
 
 /// A DFA that recognizes `patterns`, keeping every pattern that matches in
 /// its match states, so that [`longest_match`] can choose among them.
+#[expect(clippy::expect_used, reason = "the patterns are constants")]
 fn dfa(patterns: &[&str]) -> DFA<Vec<u32>> {
     dense::Builder::new()
         .configure(
@@ -252,6 +258,12 @@ struct Lexer<'s, 'd> {
 }
 
 impl Lexer<'_, '_> {
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        reason = "matches end within the text, the DFA's patterns are `RULES`, and `UNEXPECTED` matches any character"
+    )]
     fn run(mut self) -> Lexed {
         let mut pos = 0;
         while pos < self.src.len() {
@@ -279,6 +291,11 @@ impl Lexer<'_, '_> {
     }
 
     /// Carries out the action of `rule`, which matched `span`.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "columns count from 1, and no rule matches empty text"
+    )]
     fn apply(&mut self, rule: Rule, span: Span) {
         let text = &self.src[span.start..span.end];
         match rule {
@@ -345,6 +362,12 @@ impl Lexer<'_, '_> {
 /// The longest non-empty match of `dfa` starting at `pos` in `src`, as the
 /// index of the pattern and the length. On a tie, the pattern with the
 /// lowest index wins.
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "`end` is at least `pos`, which is within `src`, and a DFA from `dfa` has anchored starts and a pattern for each match state"
+)]
 fn longest_match(dfa: &DFA<Vec<u32>>, src: &str, pos: usize) -> Option<(usize, usize)> {
     let src = src.as_bytes();
     // The byte before `pos` decides whether `(?m:^)` matches.

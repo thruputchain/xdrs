@@ -92,16 +92,27 @@ pub(crate) struct Parser<'s, 'd> {
     pos: usize,
     /// `%` lines read but not yet placed in the tree.
     literals: String,
+    /// [`ParseOptions::max_depth`](crate::ParseOptions::max_depth).
+    max_depth: usize,
+    /// How many more levels may nest here.
+    depth_left: usize,
     diags: &'d mut Vec<Diagnostic>,
 }
 
 impl<'s, 'd> Parser<'s, 'd> {
-    pub(crate) fn new(src: &'s str, tokens: Vec<Token>, diags: &'d mut Vec<Diagnostic>) -> Self {
+    pub(crate) fn new(
+        src: &'s str,
+        tokens: Vec<Token>,
+        max_depth: usize,
+        diags: &'d mut Vec<Diagnostic>,
+    ) -> Self {
         Self {
             src,
             tokens,
             pos: 0,
             literals: String::new(),
+            max_depth,
+            depth_left: max_depth,
             diags,
         }
     }
@@ -116,6 +127,11 @@ impl<'s, 'd> Parser<'s, 'd> {
     // ---- tokens -----------------------------------------------------------
 
     /// The next token, after setting aside any `%` lines.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "the tokens end with `Eof`, which is never passed, and a `%` line is not empty"
+    )]
     fn peek(&mut self) -> &Token {
         while self.tokens[self.pos].kind == Tok::Literal {
             let span = self.tokens[self.pos].span;
@@ -132,10 +148,19 @@ impl<'s, 'd> Parser<'s, 'd> {
     }
 
     /// The token most recently read.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "called only after a token has been read"
+    )]
     fn prev(&self) -> &Token {
         &self.tokens[self.pos - 1]
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the tokens end with `Eof`, which is never passed"
+    )]
     fn bump(&mut self) -> Token {
         let token = self.peek().clone();
         if token.kind != Tok::Eof {
@@ -187,6 +212,21 @@ impl<'s, 'd> Parser<'s, 'd> {
 
     fn warn(&mut self, span: Span, message: impl Into<String>) {
         self.diags.push(Diagnostic::warning(span, message));
+    }
+
+    /// `x`, one level deeper than what it is in.
+    fn nested<T>(&mut self, x: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        let outer = self.depth_left;
+        let Some(left) = outer.checked_sub(1) else {
+            let span = self.peek().span;
+            let message = format!("nested more than {} levels deep", self.max_depth);
+            self.diags.push(Diagnostic::error(span, message));
+            return Err(Stop);
+        };
+        self.depth_left = left;
+        let inner = x(self)?;
+        self.depth_left = outer;
+        Ok(inner)
     }
 
     // ---- repetition -------------------------------------------------------
@@ -293,7 +333,7 @@ impl<'s, 'd> Parser<'s, 'd> {
 
     /// `namespace = "namespace" ID "{" item* "}"`
     fn namespace(&mut self) -> PResult<Item> {
-        seq!(self; kw: "namespace", name: ident, "{", body: items(Tok::literal("}")), close: "}");
+        seq!(self; kw: "namespace", name: ident, "{", body: nested(|p| p.items(Tok::literal("}"))), close: "}");
         Ok(Item {
             comment: kw.leading,
             kind: ItemKind::Namespace(Named { name, body }),
@@ -415,6 +455,10 @@ impl<'s, 'd> Parser<'s, 'd> {
     // ---- types ------------------------------------------------------------
 
     /// `enum_body = "{" enum_member ("," enum_member)* [","] "}"`
+    #[expect(
+        clippy::expect_used,
+        reason = "`members` starts with one member and only grows"
+    )]
     fn enum_body(&mut self) -> PResult<EnumBody> {
         seq!(self; "{", first: enum_member);
         let mut members = vec![first];
@@ -580,11 +624,11 @@ impl<'s, 'd> Parser<'s, 'd> {
                 Ok(TypeSpec::Enum(body))
             }
             Tok::Struct => {
-                seq!(self; "struct", body: struct_body);
+                seq!(self; "struct", body: nested(Self::struct_body));
                 Ok(TypeSpec::Struct(body))
             }
             Tok::Union => {
-                seq!(self; "union", body: union_body);
+                seq!(self; "union", body: nested(Self::union_body));
                 Ok(TypeSpec::Union(Box::new(body)))
             }
             _ => self.scalar_type(),
@@ -689,6 +733,10 @@ enum Length {
 /// octal after a leading `0`, with `'` and `_` separators ignored. `None` if
 /// it has no digits, has a digit invalid for its base, or fits neither an
 /// `i64` nor a `u64`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the sign is stripped first, so the magnitude is not negative"
+)]
 pub(crate) fn parse_number(text: &str) -> Option<i128> {
     let (negative, unsigned) = match text.as_bytes().first()? {
         b'-' => (true, &text[1..]),

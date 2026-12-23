@@ -45,6 +45,10 @@ pub struct LineIndex<'s> {
 
 impl<'s> LineIndex<'s> {
     /// Indexes the lines of `src`.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`i` is the offset of a byte in the text"
+    )]
     pub fn new(src: &'s str) -> Self {
         let starts = core::iter::once(0)
             .chain(src.match_indices('\n').map(|(i, _)| i + 1))
@@ -53,6 +57,11 @@ impl<'s> LineIndex<'s> {
     }
 
     /// The line and column of byte offset `offset`.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "line 1 starts at 0, so `line` is at least 1, and a column is at most a small multiple of the size of the text"
+    )]
     pub fn line_col(&self, offset: usize) -> LineCol {
         let line = self.line(offset);
         let start = self.starts[line - 1];

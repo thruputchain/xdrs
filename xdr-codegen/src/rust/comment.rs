@@ -196,8 +196,8 @@ fn trim_blank(lines: &mut Vec<Line>, start: usize) {
     while lines.len() > start && lines.last().is_some_and(is_blank) {
         lines.pop();
     }
-    let leading = lines[start..].iter().take_while(|l| is_blank(l)).count();
-    lines.drain(start..start + leading);
+    let comment = lines.split_off(start);
+    lines.extend(comment.into_iter().skip_while(is_blank));
 }
 
 /// Turns the doc comments that stand for plain comments into `//` comments.
@@ -205,11 +205,11 @@ pub(crate) fn finish(printed: &str) -> String {
     let marker = format!("///{PLAIN}");
     let mut out = String::with_capacity(printed.len());
     for line in printed.lines() {
-        match line.find(&marker) {
-            Some(i) if line[..i].trim().is_empty() => {
-                out.push_str(&line[..i]);
+        match line.split_once(&marker) {
+            Some((indent, text)) if indent.trim().is_empty() => {
+                out.push_str(indent);
                 out.push_str("//");
-                out.push_str(&line[i + marker.len()..]);
+                out.push_str(text);
             }
             _ => out.push_str(line),
         }

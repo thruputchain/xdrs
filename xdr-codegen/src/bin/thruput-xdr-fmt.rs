@@ -74,6 +74,10 @@ fn main() -> ExitCode {
 
 /// Formats `file`. Under `check`, changes nothing, and returns the first
 /// line that formatting would change, if there is one.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "`line` is at most the number of lines in the text"
+)]
 fn format_file(file: &OsStr, check: bool) -> std::io::Result<Option<usize>> {
     let stdin = file == "-";
     let src = if stdin {
