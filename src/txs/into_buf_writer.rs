@@ -4,7 +4,7 @@
 //! writing TXS-encoded XDR data into a pre-allocated buffer of
 //! `MaybeUninit<u8>`.
 
-use super::put::Put;
+use super::put::{Put, padding};
 use crate::serialize::writer::{WriteError, WriteResult};
 use core::mem::MaybeUninit;
 
@@ -42,6 +42,10 @@ impl<'a> IntoBufWriter<'a> {
     where
         'a: 's,
     {
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "two slice lengths cannot overflow a `usize`"
+        )]
         let extent = self.written + len;
         if extent > self.buf.len() {
             return Err(WriteError::SpaceExhausted);
@@ -71,53 +75,53 @@ impl<'a> Put for IntoBufWriter<'a> {
         Ok(())
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        reason = "the caller checks that the length fits"
+    )]
     #[inline]
     fn put_opaque_variable(&mut self, bytes: &[u8]) -> WriteResult<()> {
         debug_assert!(bytes.len() <= u32::MAX as usize);
 
-        static PAD: [u8; 3] = [0; 3];
-
         let len = bytes.len();
-        let rem = if len.is_multiple_of(4) {
-            0
-        } else {
-            4 - len % 4
-        };
-        let size = 4 + len + rem;
+        let pad = padding(len);
+        let size = 4 + len + pad.len();
         debug_assert!(size.is_multiple_of(4));
 
         let buf = self.reserve(size)?;
 
-        // Cannot panic: all sub-slices partition `buf` (of length
-        // `size = 4 + len + rem`) exactly, so each pair of slices has
-        // matching lengths.
-        buf[0..4].write_copy_of_slice(&(len as u32).to_be_bytes());
-        buf[4..4 + len].write_copy_of_slice(bytes);
-        buf[4 + len..4 + len + rem].write_copy_of_slice(&PAD[0..rem]);
+        // Cannot panic: the three parts split `buf`, of length `size`,
+        // exactly, so each pair of slices has matching lengths.
+        let (prefix, rest) = buf.split_at_mut(4);
+        let (data, tail) = rest.split_at_mut(len);
+        prefix.write_copy_of_slice(&(len as u32).to_be_bytes());
+        data.write_copy_of_slice(bytes);
+        tail.write_copy_of_slice(pad);
 
         Ok(())
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the caller checks that the length fits"
+    )]
     #[inline]
     fn put_opaque_fixed(&mut self, bytes: &[u8]) -> WriteResult<()> {
-        static PAD: [u8; 3] = [0; 3];
         debug_assert!(bytes.len() <= u32::MAX as usize);
 
         let len = bytes.len();
-        let rem = if len.is_multiple_of(4) {
-            0
-        } else {
-            4 - len % 4
-        };
-        let size = len + rem;
+        let pad = padding(len);
+        let size = len + pad.len();
         debug_assert!(size.is_multiple_of(4));
 
         let buf = self.reserve(size)?;
 
-        // Cannot panic: buf[0..len] and bytes both have length `len`;
-        // buf[len..size] and PAD[0..rem] both have length `rem`.
-        buf[0..len].write_copy_of_slice(bytes);
-        buf[len..size].write_copy_of_slice(&PAD[0..rem]);
+        // Cannot panic: `data` and `bytes` both have length `len`, and
+        // `tail` and `pad` have the rest of `size`.
+        let (data, tail) = buf.split_at_mut(len);
+        data.write_copy_of_slice(bytes);
+        tail.write_copy_of_slice(pad);
 
         Ok(())
     }

@@ -12,9 +12,7 @@ use heapless::Vec;
 
 impl<'r, const N: usize> ReadXDR<'r> for Vec<u8, N> {
     fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
-        let () = ValidU32::<N>::OK;
-
-        let bytes = r.read_opaque_variable(N as u32)?;
+        let bytes = r.read_opaque_variable(ValidU32::<N>::LEN)?;
 
         let mut s = Vec::new();
         s.extend_from_slice(bytes)
@@ -66,6 +64,10 @@ impl<T, const N: usize> WriteXDR for Vec<T, N>
 where
     T: WriteXDR,
 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the length is at most `N`, which fits"
+    )]
     fn write_xdr<F, W: Writer<F>>(&self, w: &mut W) -> WriteResult<()> {
         let () = ValidU32::<N>::OK;
 
@@ -76,6 +78,10 @@ where
         Ok(())
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the length is at most `N`, which fits"
+    )]
     unsafe fn write_xdr_unchecked<F, W: WriterUnchecked<F>>(&self, w: &mut W) {
         let () = ValidU32::<N>::OK;
 
@@ -92,9 +98,7 @@ where
 
 impl<'r, const N: usize> ReadXDR<'r> for String<N> {
     fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
-        let () = ValidU32::<N>::OK;
-
-        let bytes = r.read_opaque_variable(N as u32)?;
+        let bytes = r.read_opaque_variable(ValidU32::<N>::LEN)?;
         let slice = str::from_utf8(bytes).map_err(|_| ReadError::bad_utf8())?;
 
         let mut s = String::new();
@@ -135,56 +139,60 @@ impl<const N: usize> WriteXDR for String<N> {
 // As with the read/write impls above, the `Vec<u8, N>` and `Vec<T, N>` impl
 // pairs are disjoint because `u8` does not implement the trait.
 
-impl<const N: usize> cxs::ConstMaxSize for Vec<u8, N> {
-    const MAX_SIZE: Option<usize> = if N > u32::MAX as usize {
+/// The capacity `n` as an XDR length, or `None` if it exceeds `u32::MAX`.
+#[expect(clippy::cast_possible_truncation, reason = "checked first")]
+const fn capacity(n: usize) -> Option<u32> {
+    if n > u32::MAX as usize {
         None
     } else {
-        cxs::const_writer::max_size_opaque_variable(N as u32)
+        Some(n as u32)
+    }
+}
+
+impl<const N: usize> cxs::ConstMaxSize for Vec<u8, N> {
+    const MAX_SIZE: Option<usize> = match capacity(N) {
+        Some(n) => cxs::const_writer::max_size_opaque_variable(n),
+        None => None,
     };
 }
 
 impl<T: cxs::ConstMaxSize, const N: usize> cxs::ConstMaxSize for Vec<T, N> {
-    const MAX_SIZE: Option<usize> = if N > u32::MAX as usize {
-        None
-    } else {
-        cxs::const_writer::max_size_add(
-            Some(cxs::const_writer::size_u32(N as u32)),
+    const MAX_SIZE: Option<usize> = match capacity(N) {
+        Some(n) => cxs::const_writer::max_size_add(
+            Some(cxs::const_writer::size_u32(n)),
             cxs::const_writer::max_size_array(N, T::MAX_SIZE),
-        )
+        ),
+        None => None,
     };
 }
 
 impl<const N: usize> cxs::ConstMaxSize for String<N> {
-    const MAX_SIZE: Option<usize> = if N > u32::MAX as usize {
-        None
-    } else {
-        cxs::const_writer::max_size_opaque_variable(N as u32)
+    const MAX_SIZE: Option<usize> = match capacity(N) {
+        Some(n) => cxs::const_writer::max_size_opaque_variable(n),
+        None => None,
     };
 }
 
 impl<const N: usize> txs::ConstMaxSize for Vec<u8, N> {
-    const MAX_SIZE: Option<usize> = if N > u32::MAX as usize {
-        None
-    } else {
-        txs::const_writer::max_size_opaque_variable(N as u32)
+    const MAX_SIZE: Option<usize> = match capacity(N) {
+        Some(n) => txs::const_writer::max_size_opaque_variable(n),
+        None => None,
     };
 }
 
 impl<T: txs::ConstMaxSize, const N: usize> txs::ConstMaxSize for Vec<T, N> {
-    const MAX_SIZE: Option<usize> = if N > u32::MAX as usize {
-        None
-    } else {
-        txs::const_writer::max_size_add(
-            Some(txs::const_writer::size_u32(N as u32)),
+    const MAX_SIZE: Option<usize> = match capacity(N) {
+        Some(n) => txs::const_writer::max_size_add(
+            Some(txs::const_writer::size_u32(n)),
             txs::const_writer::max_size_array(N, T::MAX_SIZE),
-        )
+        ),
+        None => None,
     };
 }
 
 impl<const N: usize> txs::ConstMaxSize for String<N> {
-    const MAX_SIZE: Option<usize> = if N > u32::MAX as usize {
-        None
-    } else {
-        txs::const_writer::max_size_opaque_variable(N as u32)
+    const MAX_SIZE: Option<usize> = match capacity(N) {
+        Some(n) => txs::const_writer::max_size_opaque_variable(n),
+        None => None,
     };
 }

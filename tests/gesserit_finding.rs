@@ -1,4 +1,3 @@
-use core::convert::Infallible;
 use std::cell::Cell;
 use std::panic;
 
@@ -40,6 +39,15 @@ impl<'r> ReadXDR<'r> for LeakDetector {
     }
 }
 
+#[derive(Debug)]
+struct PanicsOnRead;
+
+impl<'r> ReadXDR<'r> for PanicsOnRead {
+    fn read_xdr<R: Reader<'r>>(_r: &mut R) -> Result<Self, ReadError> {
+        panic!("reading PanicsOnRead")
+    }
+}
+
 fn reset_active_count() {
     ACTIVE_COUNT.with(|count| count.set(0));
 }
@@ -69,13 +77,13 @@ where
 
 #[test]
 fn poc_array_decode_unwind_drops_initialized_elements() {
-    type Elem = Result<LeakDetector, Infallible>;
+    type Elem = Result<LeakDetector, PanicsOnRead>;
 
     #[rustfmt::skip]
     let txs_bytes: &[u8] = &[
         0x00, 0x00, 0x00, 0x00, // element 0: Result::Ok
         0x00, 0x00, 0x00, 0x05, // element 0: LeakDetector id = 5
-        0x00, 0x00, 0x00, 0x01, // element 1: Result::Err(Infallible)
+        0x00, 0x00, 0x00, 0x01, // element 1: Result::Err(PanicsOnRead)
     ];
 
     assert_no_leak_on_unwind(|| {
@@ -86,7 +94,7 @@ fn poc_array_decode_unwind_drops_initialized_elements() {
     let cxs_bytes: &[u8] = &[
         0x00, // element 0: Result::Ok
         0x05, // element 0: LeakDetector id = 5
-        0x01, // element 1: Result::Err(Infallible)
+        0x01, // element 1: Result::Err(PanicsOnRead)
     ];
 
     assert_no_leak_on_unwind(|| {
@@ -161,7 +169,7 @@ fn poc_negative_length_bounds_emit_invalid_schema() {
 #[cfg(feature = "alloc")]
 #[test]
 fn poc_vecm_decode_unwind_drops_initialized_elements() {
-    type Elem = Result<LeakDetector, Infallible>;
+    type Elem = Result<LeakDetector, PanicsOnRead>;
     type Values = VecM<Elem, 2>;
 
     #[rustfmt::skip]
@@ -169,7 +177,7 @@ fn poc_vecm_decode_unwind_drops_initialized_elements() {
         0x00, 0x00, 0x00, 0x02, // VecM length = 2
         0x00, 0x00, 0x00, 0x00, // element 0: Result::Ok
         0x00, 0x00, 0x00, 0x05, // element 0: LeakDetector id = 5
-        0x00, 0x00, 0x00, 0x01, // element 1: Result::Err(Infallible)
+        0x00, 0x00, 0x00, 0x01, // element 1: Result::Err(PanicsOnRead)
     ];
 
     assert_no_leak_on_unwind(|| {
@@ -181,7 +189,7 @@ fn poc_vecm_decode_unwind_drops_initialized_elements() {
         0x02, // VecM length = 2
         0x00, // element 0: Result::Ok
         0x05, // element 0: LeakDetector id = 5
-        0x01, // element 1: Result::Err(Infallible)
+        0x01, // element 1: Result::Err(PanicsOnRead)
     ];
 
     assert_no_leak_on_unwind(|| {

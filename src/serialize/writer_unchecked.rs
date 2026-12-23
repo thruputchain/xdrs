@@ -128,7 +128,7 @@ pub trait WriterUnchecked<F> {
         unsafe {
             match encoding {
                 DiscriminantEncoding::Signed => self.write_i32(d),
-                DiscriminantEncoding::Unsigned => self.write_u32(d as u32),
+                DiscriminantEncoding::Unsigned => self.write_u32(d.cast_unsigned()),
                 DiscriminantEncoding::Bool => self.write_bool(d != 0),
             }
         }

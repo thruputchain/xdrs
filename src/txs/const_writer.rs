@@ -5,6 +5,17 @@
 //! that compute the encoded size of each primitive type and `max_size_*`
 //! functions that compute worst-case size bounds over all values.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "a write past the end is documented to panic, and nothing sums past `usize`"
+)]
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "each cast follows a range check; `TryFrom` is not const"
+)]
+
+use super::put::padding_len;
 use crate::discrim::DiscriminantEncoding;
 
 /// A const-compatible writer for TXS (Traditional XDR Serialization).
@@ -76,7 +87,7 @@ impl<const N: usize> ConstWriter<N> {
     pub const fn write_discriminant(&mut self, d: i32, encoding: DiscriminantEncoding) {
         match encoding {
             DiscriminantEncoding::Signed => self.write_i32(d),
-            DiscriminantEncoding::Unsigned => self.write_u32(d as u32),
+            DiscriminantEncoding::Unsigned => self.write_u32(d.cast_unsigned()),
             DiscriminantEncoding::Bool => self.write_bool(d != 0),
         }
     }
@@ -108,7 +119,7 @@ impl<const N: usize> ConstWriter<N> {
     /// Writes a signed 128-bit integer as `(i64, u64)` in big-endian format (16 bytes).
     pub const fn write_i128(&mut self, n: i128) {
         self.write_i64((n >> 64) as i64);
-        self.write_u64((n & 0xffffffffffffffff) as u64);
+        self.write_u64((n.cast_unsigned() & 0xffffffffffffffff) as u64);
     }
 
     /// Writes an unsigned 128-bit integer as `(u64, u64)` in big-endian format (16 bytes).
@@ -153,14 +164,10 @@ impl<const N: usize> ConstWriter<N> {
             "opaque length exceeds u32::MAX"
         );
         self.put_bytes(bytes);
-        let rem = bytes.len() % 4;
-        if rem != 0 {
-            let pad = 4 - rem;
-            let mut i = 0;
-            while i < pad {
-                self.put_byte(0);
-                i += 1;
-            }
+        let mut i = 0;
+        while i < padding_len(bytes.len()) {
+            self.put_byte(0);
+            i += 1;
         }
     }
 
@@ -237,8 +244,7 @@ pub const fn size_f64(_n: f64) -> usize {
 /// Returns the TXS encoded size of fixed-length opaque data (padded to 4-byte boundary).
 pub const fn size_opaque_fixed(len: usize) -> usize {
     assert!(len <= u32::MAX as usize, "opaque length exceeds u32::MAX");
-    let rem = len % 4;
-    if rem != 0 { len + 4 - rem } else { len }
+    len.next_multiple_of(4)
 }
 
 /// Returns the TXS encoded size of variable-length opaque data
@@ -259,7 +265,7 @@ pub const fn size_opaque_variable(len: usize) -> usize {
 pub const fn size_discriminant(d: i32, encoding: DiscriminantEncoding) -> usize {
     match encoding {
         DiscriminantEncoding::Signed => size_i32(d),
-        DiscriminantEncoding::Unsigned => size_u32(d as u32),
+        DiscriminantEncoding::Unsigned => size_u32(d.cast_unsigned()),
         DiscriminantEncoding::Bool => size_bool(d != 0),
     }
 }
@@ -335,12 +341,7 @@ pub const fn max_size_opaque_fixed(len: usize) -> Option<usize> {
     if len > u32::MAX as usize {
         return None;
     }
-    let rem = len % 4;
-    if rem != 0 {
-        len.checked_add(4 - rem)
-    } else {
-        Some(len)
-    }
+    len.checked_next_multiple_of(4)
 }
 
 /// Worst-case TXS encoded size of variable-length opaque data with declared

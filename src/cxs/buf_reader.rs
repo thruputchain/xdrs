@@ -34,11 +34,20 @@ impl<'a> BufReader<'a> {
     }
 
     /// Returns the number of bytes remaining to be read.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`pos` never passes the end of `data`"
+    )]
+    #[inline]
     pub fn remaining(&self) -> usize {
         self.data.len() - self.pos
     }
 
     /// Returns a slice of the remaining unread bytes.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`pos` never passes the end of `data`"
+    )]
     pub fn remaining_slice(&self) -> &'a [u8] {
         &self.data[self.pos..]
     }
@@ -46,7 +55,7 @@ impl<'a> BufReader<'a> {
     #[inline]
     fn get_input(&mut self, requested: u32) -> ReadResult<&'a [u8]> {
         let requested = requested as usize;
-        let remaining = self.data.len() - self.pos;
+        let remaining = self.remaining();
         if requested > remaining {
             // Without the hint, LLVM duplicates the error return into every
             // fixed-width arm of read_unsigned/read_signed: +36 B of RV32
@@ -57,6 +66,10 @@ impl<'a> BufReader<'a> {
         }
         // The cursor is always within data. A request that fits in the
         // remaining input also makes this addition safe from overflow.
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "the sum is at most `data.len()`"
+        )]
         let extent = self.pos + requested;
 
         // SAFETY: requested <= remaining implies pos <= extent <= data.len().
@@ -102,17 +115,17 @@ impl<'a> BufReader<'a> {
             // on success, so the pointer from as_ptr() is valid for an
             // N-byte read_unaligned.
             n = match s {
-                0 => self.read_byte()? as i8 as i64,
-                1 => i16::from_le(unsafe {
+                0 => i64::from(self.read_byte()?.cast_signed()),
+                1 => i64::from(i16::from_le(unsafe {
                     core::ptr::read_unaligned(self.get_input(2)?.as_ptr().cast::<i16>())
-                }) as i64,
-                2 => i32::from_le(unsafe {
+                })),
+                2 => i64::from(i32::from_le(unsafe {
                     core::ptr::read_unaligned(self.get_input(4)?.as_ptr().cast::<i32>())
-                }) as i64,
-                3 => i64::from_le(unsafe {
+                })),
+                // `s` is two bits, so this is 3.
+                _ => i64::from_le(unsafe {
                     core::ptr::read_unaligned(self.get_input(8)?.as_ptr().cast::<i64>())
                 }),
-                _ => unreachable!(),
             };
 
             #[cfg(not(feature = "permissive"))]
@@ -125,6 +138,7 @@ impl<'a> BufReader<'a> {
                     (i16::MAX as i64 + 1, i16::MIN as i64 - 1),
                     (i32::MAX as i64 + 1, i32::MIN as i64 - 1),
                 ];
+                #[expect(clippy::indexing_slicing, reason = "`s` is two bits")]
                 let (repr_min, repr_max) = N_BYTE_REPR_MINMAX[s as usize];
 
                 if n > 0 {
@@ -145,9 +159,11 @@ impl<'a> BufReader<'a> {
             if v & 0b10_0000 != 0 {
                 // The sign-bit is set, so obtain the number by inverting and
                 // negating:
-                n = -(((!v) & 0b11_1111) as i64);
+                #[expect(clippy::arithmetic_side_effects, reason = "the operand is at most 63")]
+                let negated = -i64::from(!v & 0b11_1111);
+                n = negated;
             } else {
-                n = v as i64;
+                n = i64::from(v);
             }
         }
 
@@ -180,17 +196,17 @@ impl<'a> BufReader<'a> {
             // on success, so the pointer from as_ptr() is valid for an
             // N-byte read_unaligned.
             let uint = match s {
-                0 => self.read_byte()? as u64,
-                1 => u16::from_le(unsafe {
+                0 => u64::from(self.read_byte()?),
+                1 => u64::from(u16::from_le(unsafe {
                     core::ptr::read_unaligned(self.get_input(2)?.as_ptr().cast::<u16>())
-                }) as u64,
-                2 => u32::from_le(unsafe {
+                })),
+                2 => u64::from(u32::from_le(unsafe {
                     core::ptr::read_unaligned(self.get_input(4)?.as_ptr().cast::<u32>())
-                }) as u64,
-                3 => u64::from_le(unsafe {
+                })),
+                // `s` is two bits, so this is 3.
+                _ => u64::from_le(unsafe {
                     core::ptr::read_unaligned(self.get_input(8)?.as_ptr().cast::<u64>())
                 }),
-                _ => unreachable!(),
             };
 
             #[cfg(not(feature = "permissive"))]
@@ -203,6 +219,7 @@ impl<'a> BufReader<'a> {
                     u16::MAX as u64 + 1,
                     u32::MAX as u64 + 1,
                 ];
+                #[expect(clippy::indexing_slicing, reason = "`s` is two bits")]
                 let repr_min = N_BYTE_REPR_MIN[s as usize];
 
                 if uint < repr_min {
@@ -218,7 +235,7 @@ impl<'a> BufReader<'a> {
                 return Err(ReadError::invalid_header_byte(h));
             }
 
-            Ok(v as u64)
+            Ok(u64::from(v))
         }
     }
 }
@@ -300,7 +317,12 @@ unsafe impl<'r> Reader<'r> for BufReader<'r> {
         // SAFETY precondition: len must fit in u32 (all callers originate
         // from u32 values: read_u32, ValidU32, or small literals).
         debug_assert!(len <= u32::MAX as usize);
-        self.get_input(len as u32)
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "every caller has a length that fits"
+        )]
+        let len = len as u32;
+        self.get_input(len)
     }
 
     #[inline(always)]

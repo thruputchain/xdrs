@@ -89,7 +89,7 @@ pub trait Writer<F> {
     fn write_discriminant(&mut self, d: i32, encoding: DiscriminantEncoding) -> WriteResult<()> {
         match encoding {
             DiscriminantEncoding::Signed => self.write_i32(d),
-            DiscriminantEncoding::Unsigned => self.write_u32(d as u32),
+            DiscriminantEncoding::Unsigned => self.write_u32(d.cast_unsigned()),
             DiscriminantEncoding::Bool => self.write_bool(d != 0),
         }
     }

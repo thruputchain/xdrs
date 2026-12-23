@@ -77,7 +77,7 @@ pub unsafe trait Reader<'r>: Sized {
     fn read_discriminant(&mut self, encoding: DiscriminantEncoding) -> ReadResult<i32> {
         match encoding {
             DiscriminantEncoding::Signed => self.read_i32(),
-            DiscriminantEncoding::Unsigned => self.read_u32().map(|d| d as i32),
+            DiscriminantEncoding::Unsigned => self.read_u32().map(u32::cast_signed),
             DiscriminantEncoding::Bool => self.read_bool().map(i32::from),
         }
     }
@@ -124,6 +124,10 @@ pub unsafe trait Reader<'r>: Sized {
         }
 
         // Panic-safe: dst[..len as usize] has exactly `len` elements.
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "a `dst` shorter than the data is documented to panic"
+        )]
         self.read_opaque_fixed_into(&mut dst[..len as usize], len)
     }
 

@@ -412,6 +412,10 @@ impl<'r, T, const N: usize> ReadXDR<'r> for [T; N]
 where
     T: ReadXDR<'r>,
 {
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "counts the elements of a slice"
+    )]
     fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
         let () = ValidU32::<N>::OK;
 
@@ -438,6 +442,10 @@ where
         Ok(arr)
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "counts the elements of a slice"
+    )]
     fn read_xdr_in_place<'s, R: Reader<'r>>(
         r: &mut R,
         mut slot: Slot<'s, Self>,
@@ -485,27 +493,19 @@ impl<'r: 'a, 'a, const N: usize> ReadXDR<'r> for &'a [u8; N] {
     #[inline]
     fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
         let () = ValidU32::<N>::OK;
-        let len = N as u32;
 
-        // SAFETY: read_opaque_fixed returns a slice of exactly `len` bytes,
-        // and len == N as u32, so the slice length matches the array size.
-        let bytes: &'r [u8; N] = unsafe {
-            r.read_opaque_fixed(len as usize)?
-                .try_into()
-                .unwrap_unchecked()
-        };
+        // SAFETY: read_opaque_fixed returns a slice of exactly `N` bytes.
+        let bytes: &'r [u8; N] = unsafe { r.read_opaque_fixed(N)?.try_into().unwrap_unchecked() };
         Ok(bytes)
     }
 }
 
 impl<'r, const N: usize> ReadXDR<'r> for [u8; N] {
     fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
-        let () = ValidU32::<N>::OK;
-
         let mut arr: [MU<u8>; N] = [MU::uninit(); N];
 
-        // Panic-safe: arr has exactly N elements and len is N as u32.
-        r.read_opaque_fixed_into(&mut arr, N as u32)?;
+        // Panic-safe: arr has exactly N elements and len is N.
+        r.read_opaque_fixed_into(&mut arr, ValidU32::<N>::LEN)?;
 
         // SAFETY: read_opaque_fixed_into initialized all N elements.
         let arr = unsafe { mu::array_assume_init(arr) };
@@ -517,14 +517,12 @@ impl<'r, const N: usize> ReadXDR<'r> for [u8; N] {
         r: &mut R,
         mut slot: Slot<'s, Self>,
     ) -> ReadResult<Init<'s, Self>> {
-        let () = ValidU32::<N>::OK;
-
         // SAFETY: `[u8; N]` has the same layout as
         // `[MaybeUninit<u8>; N]`, and `slot` is borrowed for the whole call.
         let bytes = unsafe { &mut *slot.as_mut_ptr().cast::<[MU<u8>; N]>() };
 
-        // Panic-safe: bytes has exactly N elements and len is N as u32.
-        r.read_opaque_fixed_into(bytes, N as u32)?;
+        // Panic-safe: bytes has exactly N elements and len is N.
+        r.read_opaque_fixed_into(bytes, ValidU32::<N>::LEN)?;
 
         // SAFETY: read_opaque_fixed_into initialized all N elements.
         Ok(unsafe { slot.assume_init() })
@@ -555,9 +553,10 @@ impl<'r> ReadXDR<'r> for () {
     }
 }
 
+/// An enum with no members: every discriminant is a bad one.
 impl<'r> ReadXDR<'r> for Infallible {
-    fn read_xdr<R: Reader<'r>>(_r: &mut R) -> ReadResult<Self> {
-        unreachable!()
+    fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
+        Err(ReadError::bad_discriminator(r.read_i32()?))
     }
 }
 
@@ -657,7 +656,7 @@ where
         // before allocating so scalar reads need not depend on the heap
         // destination, and a failed read needs no allocation or deallocation.
         // This size check is constant for each T and disappears at compile time.
-        if core::mem::size_of::<T>() <= 2 * core::mem::size_of::<usize>() {
+        if core::mem::size_of::<T>() <= core::mem::size_of::<[usize; 2]>() {
             let mut value = MU::<T>::uninit();
             read_xdr_in_place(r, &mut value)?;
             // SAFETY: read_xdr_in_place initialized the value on success.
@@ -698,7 +697,7 @@ macro_rules! impl_read_xdr_shared_pointer {
                 // Same size threshold as `Box<T>`: for at most two machine
                 // words, moving the value is cheap, and decoding before
                 // allocating means a failed read needs no allocation.
-                if core::mem::size_of::<T>() <= 2 * core::mem::size_of::<usize>() {
+                if core::mem::size_of::<T>() <= core::mem::size_of::<[usize; 2]>() {
                     let mut value = MU::<T>::uninit();
                     read_xdr_in_place(r, &mut value)?;
                     // SAFETY: read_xdr_in_place initialized the value on success.
@@ -767,6 +766,11 @@ impl<'r, T> ReadXDR<'r> for core::marker::PhantomData<T> {
 /// keeps its previous length, so whatever it already held is dropped with
 /// it as usual.
 #[cfg(feature = "alloc")]
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "the caller made room for `count` elements"
+)]
 #[inline]
 fn fill_spare<'r, R, T>(r: &mut R, vec: &mut alloc::vec::Vec<T>, count: usize) -> ReadResult<()>
 where
@@ -811,13 +815,21 @@ where
     R: Reader<'r>,
     T: ReadXDR<'r>,
 {
-    let cap = len.min(MAX_PREALLOC_BYTES / core::mem::size_of::<T>().max(1));
+    let cap = len.min(
+        MAX_PREALLOC_BYTES
+            .checked_div(core::mem::size_of::<T>())
+            .unwrap_or(MAX_PREALLOC_BYTES),
+    );
     let mut vec = alloc::vec::Vec::with_capacity(cap);
     fill_spare(r, &mut vec, cap)?;
 
     while vec.len() < len {
         vec.reserve(1);
-        let count = (len - vec.len()).min(vec.capacity() - vec.len());
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "the loop runs while `vec` is short of `len`"
+        )]
+        let count = (len - vec.len()).min(vec.spare_capacity_mut().len());
         fill_spare(r, &mut vec, count)?;
     }
 
@@ -904,7 +916,7 @@ const _: () = {
 const _: () = {
     use crate::ReadXDR;
     use crate::serialize::reader::Reader;
-    use xdr_common::*;
+    use xdr_common::{BytesM, StringM, VecM};
 
     impl<'r, const MAX: u32> ReadXDR<'r> for BytesM<MAX> {
         fn read_xdr<R: Reader<'r>>(_r: &mut R) -> ReadResult<Self> {

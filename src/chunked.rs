@@ -111,6 +111,10 @@ where
         w.write_opaque_padding(len as usize)
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the caller guarantees that the length fits"
+    )]
     unsafe fn write_xdr_unchecked<F, W: WriterUnchecked<F>>(&self, w: &mut W) {
         let len = self.len();
         debug_assert!(len <= MAX as usize, "ChunkedBytes exceeds declared bound");
@@ -143,6 +147,10 @@ where
         Ok(())
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the caller guarantees that the length fits"
+    )]
     unsafe fn write_xdr_unchecked<F, W: WriterUnchecked<F>>(&self, w: &mut W) {
         let len = self.len();
         debug_assert!(len <= MAX as usize, "ChunkedVec exceeds declared bound");

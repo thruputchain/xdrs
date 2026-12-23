@@ -3,6 +3,7 @@
 //! This module provides [`BufReader`], which implements [`Reader`]
 //! for reading TXS-encoded XDR data from a byte slice.
 
+use super::put::padding_len;
 use crate::serialize::reader::{ReadError, ReadResult, Reader};
 
 /// A reader for TXS-encoded XDR data from a byte slice.
@@ -45,11 +46,20 @@ impl<'a> BufReader<'a> {
     }
 
     /// Returns the number of bytes remaining to be read.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`pos` never passes the end of `data`"
+    )]
+    #[inline]
     pub fn remaining(&self) -> usize {
         self.data.len() - self.pos
     }
 
     /// Returns a slice of the remaining unread bytes.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`pos` never passes the end of `data`"
+    )]
     pub fn remaining_slice(&self) -> &'a [u8] {
         &self.data[self.pos..]
     }
@@ -61,8 +71,7 @@ impl<'a> BufReader<'a> {
             .checked_add(requested)
             .filter(|&e| e <= self.data.len())
         else {
-            let remaining: usize = self.data.len() - self.pos;
-            return Err(ReadError::source_empty(requested, remaining));
+            return Err(ReadError::source_empty(requested, self.remaining()));
         };
 
         // SAFETY: we just verified extent <= self.data.len() and
@@ -79,12 +88,10 @@ impl<'a> BufReader<'a> {
 unsafe impl<'r> Reader<'r> for BufReader<'r> {
     #[inline]
     fn read_opaque_fixed(&mut self, len: usize) -> ReadResult<&'r [u8]> {
-        let rem = len % 4;
-        if rem == 0 {
+        let padlen = padding_len(len);
+        if padlen == 0 {
             return self.get_input(len);
         }
-
-        let padlen = 4 - rem;
 
         // SAFETY: padlen <= 3 and get_input(len + padlen) returns exactly
         // len + padlen initialized bytes. The first `len` bytes are
@@ -94,7 +101,7 @@ unsafe impl<'r> Reader<'r> for BufReader<'r> {
             // is 2^32, i.e. one more than u32::MAX, on 32-bit targets
             // This check overflows for i.e. len = u32::MAX, padding=1 on 32-bit targets,
             // but on such targets we cannot have a buffer of size usize::MAX anyways.
-            ReadError::source_empty(usize::MAX, self.data.len() - self.pos)
+            ReadError::source_empty(usize::MAX, self.remaining())
         })?;
         let buf = self.get_input(combined)?;
         let payload = unsafe { buf.get_unchecked(..len) };
@@ -126,10 +133,11 @@ unsafe impl<'r> Reader<'r> for BufReader<'r> {
         // truncated to 16 bits.
         let n = self.read_i32()?;
         #[cfg(not(feature = "permissive"))]
-        if n < i16::MIN as i32 || n > i16::MAX as i32 {
-            return Err(ReadError::integer_out_of_range());
-        }
-        Ok(n as i16)
+        let n = i16::try_from(n).map_err(|_| ReadError::integer_out_of_range())?;
+        #[cfg(feature = "permissive")]
+        #[expect(clippy::cast_possible_truncation, reason = "permissive mode truncates")]
+        let n = n as i16;
+        Ok(n)
     }
 
     #[inline]
@@ -139,10 +147,11 @@ unsafe impl<'r> Reader<'r> for BufReader<'r> {
         // non-zero padding is accepted and the value is truncated to 16 bits.
         let n = self.read_u32()?;
         #[cfg(not(feature = "permissive"))]
-        if n < u16::MIN as u32 || n > u16::MAX as u32 {
-            return Err(ReadError::integer_out_of_range());
-        }
-        Ok(n as u16)
+        let n = u16::try_from(n).map_err(|_| ReadError::integer_out_of_range())?;
+        #[cfg(feature = "permissive")]
+        #[expect(clippy::cast_possible_truncation, reason = "permissive mode truncates")]
+        let n = n as u16;
+        Ok(n)
     }
 
     read_int! [

@@ -28,11 +28,17 @@ pub struct TXS;
 /// The number of zero bytes that pad an opaque of `len` bytes to a 4-byte
 /// boundary.
 #[inline]
-fn padding_len(len: usize) -> usize {
-    (4 - len % 4) % 4
+pub(super) const fn padding_len(len: usize) -> usize {
+    len.wrapping_neg() % 4
 }
 
-static PADDING: [u8; 3] = [0; 3];
+/// The zero bytes that pad an opaque of `len` bytes to a 4-byte boundary.
+#[expect(clippy::indexing_slicing, reason = "`padding_len` is at most 3")]
+#[inline]
+pub(super) fn padding(len: usize) -> &'static [u8] {
+    static PADDING: [u8; 3] = [0; 3];
+    &PADDING[..padding_len(len)]
+}
 
 macro_rules! write_int {
     [ $($write:ident($nbytes:expr): $ty:ty),* $(,)? ] => {
@@ -65,7 +71,7 @@ where
 
     #[inline]
     fn write_opaque_padding(&mut self, len: usize) -> WriteResult<()> {
-        self.put_bytes(&PADDING[..padding_len(len)])
+        self.put_bytes(padding(len))
     }
 
     #[inline]
@@ -84,12 +90,12 @@ where
 
     #[inline]
     fn write_i16(&mut self, n: i16) -> WriteResult<()> {
-        self.write_i32(n as i32)
+        self.write_i32(i32::from(n))
     }
 
     #[inline]
     fn write_u16(&mut self, n: u16) -> WriteResult<()> {
-        self.write_u32(n as u32)
+        self.write_u32(u32::from(n))
     }
 
     write_int! [
@@ -167,7 +173,7 @@ where
     #[inline]
     unsafe fn write_opaque_padding(&mut self, len: usize) {
         // SAFETY: forwarded caller contract.
-        unsafe { self.put_bytes(&PADDING[..padding_len(len)]) }
+        unsafe { self.put_bytes(padding(len)) }
     }
 
     #[inline]
@@ -186,13 +192,13 @@ where
     #[inline]
     unsafe fn write_i16(&mut self, n: i16) {
         // SAFETY: forwarded caller contract.
-        unsafe { self.write_i32(n as i32) }
+        unsafe { self.write_i32(i32::from(n)) }
     }
 
     #[inline]
     unsafe fn write_u16(&mut self, n: u16) {
         // SAFETY: forwarded caller contract.
-        unsafe { self.write_u32(n as u32) }
+        unsafe { self.write_u32(u32::from(n)) }
     }
 
     write_int_unchecked![

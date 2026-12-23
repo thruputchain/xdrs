@@ -56,11 +56,11 @@ impl XDRDiscriminant for u32 {
     const ENCODING: DiscriminantEncoding = DiscriminantEncoding::Unsigned;
 
     fn discriminant(&self) -> i32 {
-        *self as i32
+        self.cast_signed()
     }
 
     fn from_discriminant(d: i32) -> Self {
-        d as u32
+        d.cast_unsigned()
     }
 }
 
