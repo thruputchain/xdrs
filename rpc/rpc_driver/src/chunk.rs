@@ -142,7 +142,7 @@ impl<P: ChunkPart> ChunkedVector<P> {
         let ends = chunks
             .iter()
             .map(|chunk| {
-                end += chunk.items().len();
+                end = chunk.items().len().saturating_add(end);
                 end
             })
             .collect();
@@ -162,13 +162,11 @@ impl<P: ChunkPart> ChunkedVector<P> {
     /// The item at `index` across the chunks, or `None` at or past
     /// [`len`](Self::len). Finds the chunk by binary search.
     pub fn get(&self, index: usize) -> Option<&P::Item> {
-        if index >= self.len() {
-            return None;
-        }
         // The first chunk whose items reach past `index` holds it.
         let chunk = self.ends.partition_point(|&end| end <= index);
-        let chunk_begin = if chunk == 0 { 0 } else { self.ends[chunk - 1] };
-        self.chunks[chunk].items().get(index - chunk_begin)
+        let begin = self.ends.get(..chunk)?.last().copied().unwrap_or(0);
+        let items = self.chunks.get(chunk)?.items();
+        items.get(index.checked_sub(begin)?)
     }
 
     /// The items of every chunk, in order.
@@ -201,6 +199,7 @@ impl<P: ChunkPart> From<P> for ChunkedVector<P> {
 impl<P: ChunkPart> Index<usize> for ChunkedVector<P> {
     type Output = P::Item;
 
+    #[expect(clippy::panic, reason = "indexing out of range panics, as on a slice")]
     fn index(&self, index: usize) -> &P::Item {
         let len = self.len();
         self.get(index)
@@ -245,7 +244,7 @@ impl<'a, P: ChunkPart> Iterator for ChunkedIter<'a, P> {
     fn next(&mut self) -> Option<&'a P::Item> {
         loop {
             if let Some(item) = self.current.next() {
-                self.remaining -= 1;
+                self.remaining = self.remaining.saturating_sub(1);
                 return Some(item);
             }
             let (chunk, rest) = self.rest.split_first()?;
@@ -284,7 +283,7 @@ impl<P: ChunkPart> Iterator for ChunkedIntoIter<P> {
     fn next(&mut self) -> Option<P::Item> {
         loop {
             if let Some(item) = self.current.next() {
-                self.remaining -= 1;
+                self.remaining = self.remaining.saturating_sub(1);
                 return Some(item);
             }
             self.current = self.rest.next()?.into_items().into_iter();
@@ -427,6 +426,7 @@ pub struct ChunkRunAssembler<K, P> {
 /// A run with chunks still outstanding: a part per index, empty until its
 /// chunk arrives, and which of them have.
 struct Pending<P> {
+    count: u32,
     parts: Vec<P>,
     received: Vec<bool>,
     remaining: u32,
@@ -435,17 +435,13 @@ struct Pending<P> {
 impl<P: Default> Pending<P> {
     fn new(count: u32) -> Self {
         Self {
+            count,
             parts: std::iter::repeat_with(P::default)
                 .take(count as usize)
                 .collect(),
             received: vec![false; count as usize],
             remaining: count,
         }
-    }
-
-    fn count(&self) -> u32 {
-        // Built from a u32 count, so this cannot truncate.
-        self.received.len() as u32
     }
 }
 
@@ -467,6 +463,11 @@ impl<K: Ord, P: ChunkPart> ChunkRunAssembler<K, P> {
     /// Moves `part` into its slot of `key`'s pending run. Returns the run once
     /// every chunk of it is in, otherwise `None`. A chunk that breaks its
     /// run's framing is rejected with the error and changes nothing.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "a run holds `count` slots, more than `index`, and counts each down once"
+    )]
     pub fn push(
         &self,
         key: K,
@@ -488,7 +489,7 @@ impl<K: Ord, P: ChunkPart> ChunkRunAssembler<K, P> {
         let mut pending = lock(&self.pending);
         let mut run = match pending.entry(key) {
             Entry::Occupied(run) => {
-                let expected = run.get().count();
+                let expected = run.get().count;
                 if expected != count {
                     return Err(ChunkRunError::CountMismatch { position, expected });
                 }
@@ -507,6 +508,7 @@ impl<K: Ord, P: ChunkPart> ChunkRunAssembler<K, P> {
             return Ok(None);
         }
         let (key, state) = run.remove_entry();
+        drop(pending);
         Ok(Some(ChunkRun {
             key,
             parts: ChunkedVector::new(state.parts),
