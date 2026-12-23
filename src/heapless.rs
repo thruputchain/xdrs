@@ -1,5 +1,5 @@
 use crate::cxs;
-use crate::read_xdr::ReadXDR;
+use crate::read_xdr::{NOT_UTF8, ReadXDR};
 use crate::serialize::reader::{ReadError, ReadResult, Reader};
 use crate::serialize::writer::{WriteResult, Writer};
 use crate::serialize::writer_unchecked::WriterUnchecked;
@@ -99,7 +99,7 @@ where
 impl<'r, const N: usize> ReadXDR<'r> for String<N> {
     fn read_xdr<R: Reader<'r>>(r: &mut R) -> ReadResult<Self> {
         let bytes = r.read_opaque_variable(ValidU32::<N>::VALUE)?;
-        let slice = str::from_utf8(bytes).map_err(|_| ReadError::bad_utf8())?;
+        let slice = str::from_utf8(bytes).map_err(|_| ReadError::invalid_encoding(NOT_UTF8))?;
 
         let mut s = String::new();
         s.push_str(slice)
