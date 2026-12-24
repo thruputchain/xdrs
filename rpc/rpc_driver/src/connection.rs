@@ -114,16 +114,6 @@ enum Drain {
 /// Matches x23's `WriteBuffer::kFlushThreshold`.
 const FLUSH_BYTES: usize = 1 << 16;
 
-/// What a record is, which decides whether a backlogged [`Writer`] takes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Record {
-    /// A call whose caller waits for the reply.
-    Call,
-    /// A call nobody waits for.
-    FireAndForget,
-    Reply,
-}
-
 #[derive(Default)]
 struct WriteState {
     /// Records accepted since the active drain pass last looked.
@@ -173,14 +163,12 @@ impl WriteState {
 ///
 /// One producer drains inline; other producers append in order. Only a full
 /// socket creates a writable-readiness task, which exits after draining.
-/// An optional output threshold rejects new calls under backlog, and a limit
-/// that is always on rejects fire-and-forget calls. Replies always enter the
-/// queue, so admission never discards a response or closes the socket.
+/// An optional output threshold rejects new calls under backlog. Replies always
+/// enter the queue, so admission never discards a response or closes the socket.
 pub(crate) struct Writer {
     sock: tokio::net::tcp::OwnedWriteHalf,
     state: StdMutex<WriteState>,
     output_admission_threshold_bytes: usize,
-    fire_and_forget_backlog_bytes: usize,
     /// The socket is full, and a flusher waits for it.
     blocked: AtomicBool,
     #[cfg(test)]
@@ -206,15 +194,14 @@ impl std::fmt::Debug for Writer {
 }
 
 impl Writer {
-    fn new(sock: tokio::net::tcp::OwnedWriteHalf, config: &crate::ConnectionConfig) -> Self {
+    fn new(
+        sock: tokio::net::tcp::OwnedWriteHalf,
+        output_admission_threshold_bytes: Option<usize>,
+    ) -> Self {
         Self {
             sock,
             state: StdMutex::new(WriteState::default()),
-            output_admission_threshold_bytes: config
-                .output_admission_threshold_bytes
-                .unwrap_or(usize::MAX),
-            fire_and_forget_backlog_bytes: config
-                .fire_and_forget_backlog_bytes
+            output_admission_threshold_bytes: output_admission_threshold_bytes
                 .unwrap_or(usize::MAX),
             blocked: AtomicBool::new(false),
             #[cfg(test)]
@@ -226,16 +213,7 @@ impl Writer {
 
     /// Start a write unless the active reader will flush this burst.
     pub(crate) fn send_call(self: &Arc<Self>, msg: Vec<u8>) -> io::Result<()> {
-        if self.enqueue(msg, Record::Call)? {
-            self.drain();
-        }
-        Ok(())
-    }
-
-    /// [`send_call`](Self::send_call) for a call nobody waits for, which only
-    /// `fire_and_forget_backlog_bytes` keeps from piling up here.
-    fn send_fire_and_forget(self: &Arc<Self>, msg: Vec<u8>) -> io::Result<()> {
-        if self.enqueue(msg, Record::FireAndForget)? {
+        if self.enqueue(msg, true)? {
             self.drain();
         }
         Ok(())
@@ -248,7 +226,7 @@ impl Writer {
 
     /// `dwrite`: batch replies while the reader processes buffered input.
     pub(crate) fn send_reply(self: &Arc<Self>, msg: Vec<u8>) -> io::Result<()> {
-        if self.enqueue(msg, Record::Reply)? {
+        if self.enqueue(msg, false)? {
             self.drain();
         }
         Ok(())
@@ -270,8 +248,7 @@ impl Writer {
         clippy::significant_drop_tightening,
         reason = "the lock is last used right before it is released"
     )]
-    fn enqueue(&self, msg: Vec<u8>, record: Record) -> io::Result<bool> {
-        let call = record != Record::Reply;
+    fn enqueue(&self, msg: Vec<u8>, call: bool) -> io::Result<bool> {
         let mut state = lock(&self.state);
         if state.closed {
             return Err(closed_error());
@@ -285,14 +262,6 @@ impl Writer {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "output backlog refuses new calls",
-            ));
-        }
-        if record == Record::FireAndForget
-            && state.buffered_bytes >= self.fire_and_forget_backlog_bytes
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "output backlog refuses fire-and-forget calls",
             ));
         }
         state.buffered_bytes += msg.capacity();
@@ -947,7 +916,10 @@ impl ConnectionHandle {
         config: &crate::ConnectionConfig,
         span: tracing::Span,
     ) -> Self {
-        let writer = Arc::new(Writer::new(write_half.into_inner(), config));
+        let writer = Arc::new(Writer::new(
+            write_half.into_inner(),
+            config.output_admission_threshold_bytes,
+        ));
         Self {
             connection_state: StdMutex::new(ConnectionState::new()),
             writer,
@@ -1124,8 +1096,7 @@ impl ConnectionHandle {
     /// confirm that the socket write or peer-side dispatch completed. The
     /// reader discards the reply, if one ever comes.
     ///
-    /// Fails, leaving the connection open, while the output backlog is over
-    /// [`with_fire_and_forget_backlog_bytes`](crate::ConnectionConfig::with_fire_and_forget_backlog_bytes).
+    /// Output admission failure returns an error without closing the connection.
     pub async fn send_fire_and_forget(
         &self,
         progvers: ProgVers,
@@ -1150,7 +1121,7 @@ impl ConnectionHandle {
         let msg = self.frame_call_or_warn(call, xid, progvers, proc)?;
 
         async {
-            self.writer.send_fire_and_forget(msg).map_err(|e| {
+            self.writer.send_call(msg).map_err(|e| {
                 tracing::debug!(?e, "call refused by the connection writer");
                 if e.kind() != io::ErrorKind::WouldBlock {
                     let _shutdown = self.begin_poison();
@@ -2113,34 +2084,5 @@ mod tests {
         handle.deliver_reply(0, Ok(b"answer"));
         assert_eq!(call.await.unwrap(), b"answer");
         assert_eq!(handle.num_pending_requests(), 0);
-    }
-
-    #[tokio::test]
-    async fn a_backlog_refuses_fire_and_forget_calls_only() {
-        let config =
-            crate::ConnectionConfig::default().with_fire_and_forget_backlog_bytes(Some(100));
-        let (handle, mut peer, _peer_write) = live_pair_with_config(&config).await;
-        let fire = async || {
-            handle
-                .send_fire_and_forget(ProgVers::new(1, 1), 0, call_with(&[0; 200]))
-                .await
-        };
-
-        // The writer is stalled. A call larger than the limit is queued on
-        // an empty backlog, and it leaves no room for another.
-        fire().await.unwrap();
-        assert_eq!(fire().await, Err(RpcError::SystemError));
-        assert!(!handle.is_poisoned());
-        handle.writer.send_call(record_with_xid(7, b"a")).unwrap();
-        handle.writer.send_reply(record_with_xid(8, b"b")).unwrap();
-        assert_eq!(handle.writer.queued_for_test(), 3);
-
-        // Once the backlog drains, the connection takes them again.
-        handle.writer.unstall_for_test();
-        assert_eq!(peer_xid(&mut peer).await, Some(FIRE_AND_FORGET_XID));
-        assert_eq!(peer_xid(&mut peer).await, Some(7));
-        assert_eq!(peer_xid(&mut peer).await, Some(8));
-        fire().await.unwrap();
-        assert!(peer_xid(&mut peer).await.is_some());
     }
 }

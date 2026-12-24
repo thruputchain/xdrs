@@ -17,7 +17,6 @@ pub struct ConnectionConfig {
     pub(crate) max_message_size: u32,
     pub(crate) services: Arc<ServiceMap>,
     pub(crate) output_admission_threshold_bytes: Option<usize>,
-    pub(crate) fire_and_forget_backlog_bytes: Option<usize>,
     pub(crate) max_suspended_handlers: Option<usize>,
     /// Size of the per-connection TCP read buffer in bytes.
     ///
@@ -34,7 +33,6 @@ impl Default for ConnectionConfig {
             max_message_size: 0x100_0000,
             services: Arc::new(ServiceMap::default()),
             output_admission_threshold_bytes: None,
-            fire_and_forget_backlog_bytes: Some(0x100_0000),
             max_suspended_handlers: None,
             read_buffer_size: 65536,
         }
@@ -84,13 +82,6 @@ impl ConnectionConfig {
     /// Default: `None` (unlimited). `Some(0)` refuses new calls but allows replies.
     pub fn with_output_admission_threshold_bytes(mut self, limit: Option<usize>) -> Self {
         self.output_admission_threshold_bytes = limit;
-        self
-    }
-
-    /// Refuse fire-and-forget calls with `SystemError` while the output backlog
-    /// is at or above `limit` bytes. Default: 16 MiB; `None` is unlimited.
-    pub fn with_fire_and_forget_backlog_bytes(mut self, limit: Option<usize>) -> Self {
-        self.fire_and_forget_backlog_bytes = limit;
         self
     }
 

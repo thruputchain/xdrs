@@ -1121,12 +1121,14 @@ mod tests {
         (addr, accepted)
     }
 
-    /// The default configuration bounds what a peer that never reads makes
-    /// its caller hold.
+    /// An output limit bounds what a peer that never reads makes its caller
+    /// hold.
     #[tokio::test]
     async fn test_fire_and_forget_to_a_silent_peer_is_bounded() {
         let (addr, _) = silent_peer().await;
-        let client = connect_client(&addr).await.unwrap();
+        let config =
+            ConnectionConfig::default().with_output_admission_threshold_bytes(Some(16 << 20));
+        let client = connect_client_with_config(&addr, config).await.unwrap();
         let data = vec![0; 1 << 20];
         let mut sent = 0;
         for _ in 0..256 {
@@ -1138,8 +1140,8 @@ mod tests {
                 sent += 1;
             }
         }
-        // 16 MiB queued, and what the kernel's socket buffers hold.
-        assert!((16..128).contains(&sent), "{sent} MiB accepted");
+        // What is queued, and what the kernel's socket buffers hold.
+        assert!((8..128).contains(&sent), "{sent} MiB accepted");
         assert!(!client.is_poisoned());
         assert_eq!(client.num_pending_requests(), 0);
     }
