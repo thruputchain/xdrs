@@ -403,14 +403,21 @@ pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let attrs = InputAttrs::from_derive_input(input)?;
     attrs.check(input)?;
     let krate = attrs.crate_path();
+    let signed = signed_field(input, &attrs)?;
     // An untrusted type decodes as `Untrusted<Self>`, which generated code
     // names as `Decoded<Self>`.
+    let argument = if signed.is_some() {
+        quote! { SignedArgument }
+    } else {
+        quote! { Untrusted }
+    };
     let from_wire = attrs.untrusted.then(|| {
         let ty_ident = &input.ident;
         let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
         quote! {
             impl #impl_generics #krate::untrusted::FromWire for #ty_ident #ty_generics #where_clause {
                 type Decoded = #krate::untrusted::Untrusted<Self>;
+                type Argument = #krate::untrusted::#argument<Self>;
             }
         }
     });
@@ -418,6 +425,10 @@ pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
     let input = &with_bound(input, &attrs.bound.read);
     let permit = permit_param(&attrs);
     let impls = read_data(input, &attrs, &permit)?;
+    let read_signed = match (&input.data, signed) {
+        (syn::Data::Struct(item), Some(signed)) => read_signed(input, item, signed, &krate)?,
+        _ => quote! {},
+    };
 
     // An untrusted type implements the same methods under another trait, with
     // a `Permit<Self>` that only `Untrusted<Self>`'s `ReadXDR` can make.
@@ -438,7 +449,91 @@ pub(crate) fn read_xdr(input: &syn::DeriveInput) -> Result<TokenStream> {
 
             #impls
             #from_wire
+            #read_signed
         };
+    })
+}
+
+/// The index of the field marked `#[xdr(signed)]`, if any: at most one, of a
+/// struct that is untrusted and is decoded field by field.
+fn signed_field(input: &syn::DeriveInput, attrs: &InputAttrs) -> Result<Option<usize>> {
+    let (fields, is_struct): (Vec<_>, _) = match &input.data {
+        syn::Data::Struct(item) => (item.fields.iter().collect(), true),
+        syn::Data::Enum(item) => (
+            item.variants.iter().flat_map(|v| &v.fields).collect(),
+            false,
+        ),
+        syn::Data::Union(_) => (Vec::new(), false),
+    };
+    let mut signed = None;
+    for (i, field) in fields.into_iter().enumerate() {
+        if !FieldAttrs::from_field(field)?.signed {
+            continue;
+        }
+        if !is_struct || !attrs.untrusted || attrs.from_type.is_some() || attrs.via.is_some() {
+            err(
+                field,
+                "`#[xdr(signed)]` goes on a field of a struct that is `#[xdr(untrusted)]` and \
+                 has no `from_type` or `via`.",
+            )?;
+        }
+        if signed.replace(i).is_some() {
+            err(field, "A struct can have only one `#[xdr(signed)]` field.")?;
+        }
+    }
+    Ok(signed)
+}
+
+/// Implements `ReadSignedXDR`: `read_xdr` for TXS only, noting where the field
+/// at index `signed` starts and ends.
+fn read_signed(
+    input: &syn::DeriveInput,
+    item: &syn::DataStruct,
+    signed: usize,
+    krate: &syn::Path,
+) -> Result<TokenStream> {
+    let ty_ident = &input.ident;
+    let (_, ty_generics, where_clause) = input.generics.split_for_impl();
+    let generics = modify_for_reader_impl(input.generics.clone());
+    let (impl_generics, _, _) = generics.split_for_impl();
+
+    let fields = item
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(i, field)| {
+            let (name, value) = field_value(field)?;
+            Ok(if i == signed {
+                quote! {
+                    #name {
+                        let start = r.position();
+                        let value = #value;
+                        signed = start..r.position();
+                        value
+                    }
+                }
+            } else {
+                quote! { #name #value }
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let body = match &item.fields {
+        syn::Fields::Named(_) => quote! { { #(#fields),* } },
+        syn::Fields::Unnamed(_) => quote! { ( #(#fields),* ) },
+        syn::Fields::Unit => quote! {},
+    };
+
+    Ok(quote! {
+        impl #impl_generics #krate::untrusted::ReadSignedXDR<'_r> for #ty_ident #ty_generics #where_clause {
+            fn read_signed(
+                r: &mut #krate::txs::buf_reader::BufReader<'_r>,
+                _: __xdrs::Permit<Self>,
+            ) -> __xdrs::ReadResult<(Self, ::core::ops::Range<usize>)> {
+                let signed;
+                let value = #ty_ident #body;
+                Ok((value, signed))
+            }
+        }
     })
 }
 
@@ -618,6 +713,13 @@ fn read_fields(fields: &syn::Fields) -> Result<TokenStream> {
 }
 
 fn read_field(_index: usize, field: &syn::Field) -> Result<TokenStream> {
+    let (name, value) = field_value(field)?;
+    Ok(quote! { #name #value })
+}
+
+/// A field's `name:`, empty if it has none, and the expression that reads it
+/// from `r`.
+fn field_value(field: &syn::Field) -> Result<(TokenStream, TokenStream)> {
     let attrs = FieldAttrs::from_field(field)?;
     attrs.check(field)?;
 
@@ -638,7 +740,7 @@ fn read_field(_index: usize, field: &syn::Field) -> Result<TokenStream> {
         }
     };
 
-    Ok(quote! { #field_spec #field_value })
+    Ok((field_spec, field_value))
 }
 
 fn read_enum(

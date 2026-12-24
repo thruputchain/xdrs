@@ -228,6 +228,9 @@ pub fn derive_write_xdr(input: TokenStream) -> TokenStream {
 ///   `xdrs::Decoded<Self>` name `Untrusted<Self>`. `WriteXDR` is unaffected.
 ///   A type that holds this type derives `ReadXDR` only if it holds it as
 ///   `Untrusted<Self>`.
+/// - `#[xdr(signed)]` - On one field of an untrusted struct: give the bytes
+///   this field arrived in to the struct's check, `xdrs::ValidateSigned`. A
+///   generated handler then takes a sole such argument as `xdrs::Received`.
 /// - `#[xdr(crate = "path::to::xdrs")]` - Override the path to the `xdrs` crate
 ///   (useful when re-exporting from another crate).
 ///

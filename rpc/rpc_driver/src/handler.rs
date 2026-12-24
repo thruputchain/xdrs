@@ -1,6 +1,7 @@
 //! RPC handler dispatch and service registration.
 
 use crate::{ProgVers, RpcError};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 // The RpcHandler trait lives in the stable `thruput_rpc_api` crate; re-exported here
@@ -49,13 +50,13 @@ impl ServiceMap {
         rpc_vers: u32,
         srv: ProgVers,
         proc: u32,
-        data: &[u8],
+        call: &mut Cow<'_, [u8]>,
     ) -> Result<Vec<u8>, RpcError> {
         if rpc_vers != 2 {
             return Err(RpcError::RpcMismatch);
         }
         if let Some(handler) = self.services.get(&srv) {
-            return handler.dispatch(proc, data).await;
+            return handler.dispatch_call(proc, call).await;
         }
 
         let mut versions = self
@@ -99,13 +100,19 @@ mod tests {
         let mut map = ServiceMap::new();
         map.add_service(Box::new(TestService { prog: 100, vers: 1 }));
 
-        let result = map.dispatch(1, ProgVers::new(100, 1), 0, b"").await;
+        let result = map
+            .dispatch(1, ProgVers::new(100, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::RpcMismatch));
 
-        let result = map.dispatch(3, ProgVers::new(100, 1), 0, b"").await;
+        let result = map
+            .dispatch(3, ProgVers::new(100, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::RpcMismatch));
 
-        let result = map.dispatch(0, ProgVers::new(100, 1), 0, b"").await;
+        let result = map
+            .dispatch(0, ProgVers::new(100, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::RpcMismatch));
     }
 
@@ -114,10 +121,14 @@ mod tests {
         let mut map = ServiceMap::new();
         map.add_service(Box::new(TestService { prog: 100, vers: 1 }));
 
-        let result = map.dispatch(2, ProgVers::new(100, 1), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Ok(vec![]));
 
-        let result = map.dispatch(2, ProgVers::new(100, 1), 1, b"hello").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 1), 1, &mut Cow::Borrowed(b"hello"))
+            .await;
         assert_eq!(result, Ok(b"hello".to_vec()));
     }
 
@@ -126,10 +137,14 @@ mod tests {
         let mut map = ServiceMap::new();
         map.add_service(Box::new(TestService { prog: 100, vers: 1 }));
 
-        let result = map.dispatch(2, ProgVers::new(200, 1), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(200, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::ProgUnavail));
 
-        let result = map.dispatch(2, ProgVers::new(99, 1), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(99, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::ProgUnavail));
     }
 
@@ -137,7 +152,9 @@ mod tests {
     async fn test_empty_service_map() {
         let map = ServiceMap::new();
 
-        let result = map.dispatch(2, ProgVers::new(100, 1), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::ProgUnavail));
     }
 
@@ -146,10 +163,14 @@ mod tests {
         let mut map = ServiceMap::new();
         map.add_service(Box::new(TestService { prog: 100, vers: 2 }));
 
-        let result = map.dispatch(2, ProgVers::new(100, 1), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::InvalidVersion { low: 2, high: 2 }));
 
-        let result = map.dispatch(2, ProgVers::new(100, 3), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 3), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::InvalidVersion { low: 2, high: 2 }));
     }
 
@@ -160,24 +181,38 @@ mod tests {
         map.add_service(Box::new(TestService { prog: 100, vers: 3 }));
         map.add_service(Box::new(TestService { prog: 100, vers: 5 }));
 
-        let result = map.dispatch(2, ProgVers::new(100, 2), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 2), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::InvalidVersion { low: 1, high: 5 }));
 
-        let result = map.dispatch(2, ProgVers::new(100, 4), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 4), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::InvalidVersion { low: 1, high: 5 }));
 
-        let result = map.dispatch(2, ProgVers::new(100, 0), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 0), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::InvalidVersion { low: 1, high: 5 }));
 
-        let result = map.dispatch(2, ProgVers::new(100, 6), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 6), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::InvalidVersion { low: 1, high: 5 }));
 
         // Exact matches should still work
-        let result = map.dispatch(2, ProgVers::new(100, 1), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Ok(vec![]));
-        let result = map.dispatch(2, ProgVers::new(100, 3), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 3), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Ok(vec![]));
-        let result = map.dispatch(2, ProgVers::new(100, 5), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 5), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Ok(vec![]));
     }
 
@@ -186,10 +221,14 @@ mod tests {
         let mut map = ServiceMap::new();
         map.add_service(Box::new(TestService { prog: 100, vers: 1 }));
 
-        let result = map.dispatch(2, ProgVers::new(100, 1), 2, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 1), 2, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::InvalidProcedure));
 
-        let result = map.dispatch(2, ProgVers::new(100, 1), 999, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 1), 999, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::InvalidProcedure));
     }
 
@@ -200,29 +239,43 @@ mod tests {
         map.add_service(Box::new(TestService { prog: 200, vers: 1 }));
         map.add_service(Box::new(TestService { prog: 200, vers: 2 }));
 
-        let result = map.dispatch(2, ProgVers::new(100, 1), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Ok(vec![]));
 
-        let result = map.dispatch(2, ProgVers::new(100, 2), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 2), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::InvalidVersion { low: 1, high: 1 }));
 
-        let result = map.dispatch(2, ProgVers::new(200, 1), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(200, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Ok(vec![]));
 
-        let result = map.dispatch(2, ProgVers::new(200, 2), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(200, 2), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Ok(vec![]));
 
-        let result = map.dispatch(2, ProgVers::new(200, 3), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(200, 3), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::InvalidVersion { low: 1, high: 2 }));
 
-        let result = map.dispatch(2, ProgVers::new(150, 1), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(150, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::ProgUnavail));
     }
 
     #[tokio::test]
     async fn test_default_impl() {
         let map = ServiceMap::default();
-        let result = map.dispatch(2, ProgVers::new(100, 1), 0, b"").await;
+        let result = map
+            .dispatch(2, ProgVers::new(100, 1), 0, &mut Cow::Borrowed(b""))
+            .await;
         assert_eq!(result, Err(RpcError::ProgUnavail));
     }
 }

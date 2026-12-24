@@ -68,6 +68,7 @@ impl Gen<'_> {
             let arm_comment = Comment::parse(&arm.member.comment);
             self.no_private_inner(&arm_comment, arm.member.span);
             self.reject_no_clone(&arm_comment, arm.member.span);
+            self.no_signed(&arm_comment, arm.member.span);
             if arm.member.decl.is_none() {
                 // `void;` has no type to mark.
                 self.no_untrusted(&arm_comment, arm.member.span);

@@ -460,3 +460,52 @@ fn default_variant_serves_both_derives() {
     );
     assert_eq!(import(&[], &["xdrs", "spec"]), None);
 }
+
+#[test]
+fn one_field_of_an_untrusted_struct_can_be_signed() {
+    let out = rust(
+        "// #[rust(untrusted)]\nstruct S {\n  opaque sig[4];\n  int body; // #[rust(signed)]\n};\n",
+    )
+    .unwrap();
+    assert!(
+        out.contains("#[cfg_attr(feature = \"xdrs\", xdr(signed))]\n    pub body: i32"),
+        "{out}"
+    );
+
+    for (src, at) in [
+        ("struct S {\n  int a; // #[rust(signed)]\n};\n", "2:3"),
+        (
+            "// #[rust(untrusted)]\nstruct S {\n  int a; // #[rust(signed)]\n  int b; // #[rust(signed)]\n};\n",
+            "4:3",
+        ),
+        (
+            "// #[rust(untrusted)] #[rust(signed)]\nstruct S { int a; };\n",
+            "2:1",
+        ),
+        ("typedef int T; // #[rust(signed)]\n", "1:1"),
+        ("// #[rust(signed)]\nconst K = 1;\n", "2:1"),
+        ("struct S {\n  void; // #[rust(signed)]\n};\n", "2:3"),
+        ("enum E { A = 0 // #[rust(signed)]\n};\n", "1:10"),
+        (
+            "// #[rust(untrusted)]\nunion U switch (int k) { case 1: int a; // #[rust(signed)]\n};\n",
+            "2:34",
+        ),
+        (
+            "union U switch (int k) { case 1: void; // #[rust(signed)]\n};\n",
+            "1:34",
+        ),
+        (
+            "program P { version V { void f(void) = 0; // #[rust(signed)]\n} = 1; } = 9;\n",
+            "1:30",
+        ),
+    ] {
+        assert_eq!(
+            error(src),
+            format!(
+                "t.x:{at}: error: `#[rust(signed)]` goes on one field of a struct marked \
+                 `#[rust(untrusted)]`\n"
+            ),
+            "{src}"
+        );
+    }
+}

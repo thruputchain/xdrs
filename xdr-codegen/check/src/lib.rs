@@ -280,6 +280,35 @@ fn _client_futures_are_send(client: &check_check_v1_Client, batch: &TxBatch, tx:
 pub struct SignedServer {
     /// Each signer's key: here the "signature" must equal it.
     pub keys: Vec<(u32, [u8; 4])>,
+    /// Deliveries for another thread to check.
+    pub deliveries: std::sync::mpsc::Sender<xdrs::Received<SignedDelivery>>,
+}
+
+/// The "signature" of a delivery is the last 4 bytes of what it signs, the
+/// transaction's encoding.
+fn check_delivery(signature: [u8; 4], signed: &[u8]) -> Result<(), &'static str> {
+    signed
+        .ends_with(&signature)
+        .then_some(())
+        .ok_or("bad signature")
+}
+
+impl xdrs::ValidateSigned for SignedDelivery {
+    type Context<'a> = ();
+    type Error = &'static str;
+    fn validate_signed(&self, signed: &[u8], _: &()) -> Result<(), &'static str> {
+        check_delivery(self.signature, signed)
+    }
+}
+
+/// For `deliver_to`, whose handler has no received bytes to check.
+impl xdrs::Validate for SignedDelivery {
+    type Context<'a> = ();
+    type Error = &'static str;
+    fn validate(&self, _: &()) -> Result<(), &'static str> {
+        let signed = xdrs::txs::encode(&self.tx).map_err(|_| "too long")?;
+        check_delivery(self.signature, &signed)
+    }
 }
 
 impl xdrs::Validate for SignedRequest {
@@ -398,6 +427,21 @@ impl signed_signed_v1 for SignedServer {
     ) -> Result<SignedAlias, ProgramError> {
         // Relayed as it is: a handler can reply with an unchecked value.
         Ok(signed)
+    }
+
+    async fn deliver(&self, delivery: xdrs::Received<SignedDelivery>) -> Result<(), ProgramError> {
+        self.deliveries.send(delivery).map_err(ProgramError::new)
+    }
+
+    async fn deliver_to(
+        &self,
+        delivery: xdrs::Untrusted<SignedDelivery>,
+        _to: u32,
+    ) -> Result<(), ProgramError> {
+        delivery
+            .validate(&())
+            .map(|_| ())
+            .map_err(|refused| std::io::Error::other(refused).into())
     }
 }
 
@@ -880,6 +924,7 @@ mod untrusted {
     use super::*;
     use core::pin::pin;
     use core::task::{Context, Poll, Waker};
+    use std::sync::mpsc::{Receiver, channel};
     use thruput_rpc_api::{CallBuf, ProgVers, RpcHandler, RpcResponse, RpcSender};
 
     struct Loopback(signed_signed_v1_Dispatcher<SignedServer>);
@@ -913,13 +958,20 @@ mod untrusted {
         }
     }
 
-    fn client() -> signed_signed_v1_Client {
-        let server = SignedServer {
-            keys: vec![(7, *b"key7")],
-        };
+    fn server() -> (SignedServer, Receiver<xdrs::Received<SignedDelivery>>) {
+        let (deliveries, received) = channel();
+        let keys = vec![(7, *b"key7")];
+        (SignedServer { keys, deliveries }, received)
+    }
+
+    fn client_of(server: SignedServer) -> signed_signed_v1_Client {
         signed_signed_v1_Client::new(Arc::new(Loopback(signed_signed_v1_Dispatcher::new(
             Box::new(server),
         ))))
+    }
+
+    fn client() -> signed_signed_v1_Client {
+        client_of(server().0)
     }
 
     fn request(signer: u32, signature: [u8; 4]) -> SignedRequest {
@@ -1007,15 +1059,51 @@ mod untrusted {
     fn a_marked_alias_goes_both_ways() {
         let client = client();
         block_on(async {
-            let keys = SignedServer {
-                keys: vec![(7, *b"key7")],
-            };
+            let (keys, _) = server();
             // Sent as the bare type, and as an unchecked one.
             let back = client.echo_signed(&request(7, *b"key7")).await.unwrap();
             assert_eq!(back.validate(&keys), Ok(request(7, *b"key7")));
             let relayed = xdrs::Untrusted::new(request(7, *b"nope"));
             let back = client.echo_signed(&relayed).await.unwrap();
             assert_eq!(back.validate(&keys), Err("bad signature"));
+        });
+    }
+
+    fn delivery(signature: [u8; 4]) -> SignedDelivery {
+        SignedDelivery {
+            signature,
+            tx: request(7, *b"key7").tx,
+            hops: 3,
+        }
+    }
+
+    #[test]
+    fn a_signed_argument_is_checked_after_the_handler_returns() {
+        let (server, received) = server();
+        let client = client_of(server);
+        // The transaction ends with its `sig`.
+        let good = delivery([2; 4]);
+        block_on(async {
+            client.deliver(&good).await.unwrap();
+            client.deliver(&delivery(*b"nope")).await.unwrap();
+        });
+        std::thread::spawn(move || {
+            assert_eq!(received.recv().unwrap().validate(&()).unwrap(), good);
+            assert!(matches!(
+                received.recv().unwrap().validate(&()),
+                Err(xdrs::Rejected::Refused("bad signature"))
+            ));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_signed_type_beside_another_argument_is_only_untrusted() {
+        let client = client();
+        block_on(async {
+            client.deliver_to(&delivery([2; 4]), 1).await.unwrap();
+            assert!(client.deliver_to(&delivery(*b"nope"), 1).await.is_err());
         });
     }
 

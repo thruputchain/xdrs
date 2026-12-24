@@ -623,6 +623,7 @@ impl Gen<'_> {
 
     fn item(&mut self, item: &Item) {
         let comment = Comment::parse(&item.comment);
+        self.no_signed(&comment, item.span);
         match &item.kind {
             ItemKind::Typedef(decl) if comment.markers.newtype => {
                 self.no_untrusted(&comment, decl.name.span);
@@ -699,6 +700,16 @@ impl Gen<'_> {
                 span,
                 "`#[rust(untrusted)]` goes on a struct or union, or on a field, arm or \
                  typedef that holds one",
+            );
+        }
+    }
+
+    /// Rejects `#[rust(signed)]` where it would be dropped without effect.
+    pub(super) fn no_signed(&mut self, comment: &Comment, span: Span) {
+        if comment.markers.signed {
+            self.error(
+                span,
+                "`#[rust(signed)]` goes on one field of a struct marked `#[rust(untrusted)]`",
             );
         }
     }
@@ -1012,17 +1023,23 @@ impl Gen<'_> {
     fn struct_def(&mut self, name: &str, span: Span, body: &StructBody, comment: &Comment) {
         let markers = comment.markers;
         let mut fields = Vec::new();
+        let mut has_signed = false;
         for member in &body.fields {
             let field_comment = Comment::parse(&member.comment);
             let Some(decl) = &member.decl else {
                 // `void;` has no type to mark either.
                 self.no_untrusted(&field_comment, member.span);
+                self.no_signed(&field_comment, member.span);
                 self.reject_no_clone(&field_comment, member.span);
                 continue;
             };
             self.no_private_inner(&field_comment, decl.name.span);
             self.reject_no_clone(&field_comment, decl.name.span);
             self.no_untrusted_const_writer(markers, &field_comment, member.span);
+            if !markers.untrusted || has_signed {
+                self.no_signed(&field_comment, member.span);
+            }
+            has_signed |= field_comment.markers.signed;
             let inline_name = format!("{name}_{}", decl.name.name);
             let ty = self.decl_type(
                 &decl.ty,
@@ -1034,7 +1051,11 @@ impl Gen<'_> {
             let field = self.name(&decl.name);
             let doc = field_comment.attrs();
             let hex = self.opaque_attrs(&decl.ty);
-            fields.push(quote! { #doc #hex pub #field: #ty });
+            let signed = field_comment
+                .markers
+                .signed
+                .then(|| self.attr("xdrs", &quote! { xdr(signed) }));
+            fields.push(quote! { #doc #hex #signed pub #field: #ty });
         }
 
         let doc = comment.attrs();
@@ -1087,6 +1108,7 @@ impl Gen<'_> {
             let member_comment = Comment::parse(&member.comment);
             self.no_private_inner(&member_comment, member.name.span);
             self.no_untrusted(&member_comment, member.name.span);
+            self.no_signed(&member_comment, member.name.span);
             self.reject_no_clone(&member_comment, member.name.span);
             let doc = member_comment.attrs();
             let ident = self.name(&member.name);

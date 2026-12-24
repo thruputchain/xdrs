@@ -122,7 +122,14 @@ pub use chunked::*;
 pub use discrim::*;
 pub use encodes_as::*;
 pub use read_xdr::*;
-pub use untrusted::{Claims, Decoded, FromWire, Untrusted, Validate};
+#[cfg(feature = "alloc")]
+pub use untrusted::Received;
+#[cfg(feature = "alloc")]
+#[doc(hidden)]
+pub use untrusted::read_argument;
+pub use untrusted::{
+    Argument, Claims, Decoded, FromWire, Rejected, Untrusted, Validate, ValidateSigned,
+};
 pub use write_xdr::*;
 
 pub use serialize::reader::ReadError;

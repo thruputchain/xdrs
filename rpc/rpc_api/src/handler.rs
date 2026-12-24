@@ -2,6 +2,9 @@
 
 use crate::{ProgVers, RpcError};
 use async_trait::async_trait;
+use std::borrow::Cow;
+use std::future::Future;
+use std::pin::Pin;
 
 /// Trait for implementing RPC service handlers.
 ///
@@ -21,6 +24,17 @@ use async_trait::async_trait;
 pub trait RpcHandler: Send + Sync {
     /// Handle an incoming RPC call for the given procedure number.
     async fn dispatch(&self, proc: u32, data: &[u8]) -> Result<Vec<u8>, RpcError>;
+
+    /// Like [`dispatch`](Self::dispatch), but the handler may take the bytes
+    /// out of `call` to keep them. Transports call this one, and reuse what
+    /// it leaves there.
+    fn dispatch_call<'a>(
+        &'a self,
+        proc: u32,
+        call: &'a mut Cow<'_, [u8]>,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, RpcError>> + Send + 'a>> {
+        self.dispatch(proc, call)
+    }
 
     /// Return the program number and version this service handles.
     fn prog_vers(&self) -> ProgVers;

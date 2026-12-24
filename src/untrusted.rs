@@ -20,6 +20,11 @@ use crate::write_xdr::WriteXDR;
 use alloc::boxed::Box;
 use core::marker::PhantomData;
 
+mod received;
+#[cfg(feature = "alloc")]
+pub use received::{ReadArgument, Received, read_argument};
+pub use received::{ReadSignedXDR, Rejected, SignedArgument, ValidateSigned};
+
 /// A `T` decoded from the wire that nobody has checked yet.
 ///
 /// It encodes exactly like `T`, so it can be hashed, logged or relayed
@@ -237,14 +242,22 @@ impl<T: xdr_repr::HasTypeDef> xdr_repr::HasTypeDef for Untrusted<T> {
 pub trait FromWire {
     /// The type a decoder yields for `Self`.
     type Decoded;
+
+    /// The type a generated handler takes as its sole argument:
+    /// `Received<Self>` with a `#[xdr(signed)]` field, else `Decoded`.
+    type Argument;
 }
 
 impl<T: for<'r> ReadXDR<'r>> FromWire for T {
     type Decoded = T;
+    type Argument = T;
 }
 
 /// What decoding a `T` off the wire gives; see [`FromWire`].
 pub type Decoded<T> = <T as FromWire>::Decoded;
+
+/// What a generated handler takes as its sole argument; see [`FromWire`].
+pub type Argument<T> = <T as FromWire>::Argument;
 
 /// The reader `#[derive(ReadXDR)] #[xdr(untrusted)]` implements in place of
 /// `ReadXDR`. Its methods are `ReadXDR`'s, plus a [`Permit<Self>`], which

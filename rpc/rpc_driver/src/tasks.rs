@@ -240,6 +240,7 @@ pub(crate) mod dispatch {
         yield_mid_burst,
     };
     use crate::tcp_connection::TryRecord;
+    use std::borrow::Cow;
     use std::future::Future;
     use std::panic::AssertUnwindSafe;
     use std::pin::Pin;
@@ -298,10 +299,15 @@ pub(crate) mod dispatch {
     ) -> HandlerFuture {
         let svc = service_map.clone();
         Box::pin(CatchUnwind(async move {
-            let result = svc.dispatch(rpcvers, vers, proc, &record).await;
+            let mut call = Cow::Owned(record);
+            let result = svc.dispatch(rpcvers, vers, proc, &mut call).await;
             // The handler no longer borrows its input. Reuse that allocation
             // for the wire reply instead of discarding it and taking another
-            // buffer from the cache.
+            // buffer from the cache, unless the handler kept it.
+            let mut record = call.into_owned();
+            if record.capacity() == 0 {
+                record = crate::connection::take_buffer();
+            }
             match result {
                 Ok(response) => prepare_success_response(record, xid, &response),
                 Err(e) => Ok(crate::rpc_error::to_error_record(&e, xid)),
