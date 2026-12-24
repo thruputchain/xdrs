@@ -72,28 +72,28 @@ jobs:
       # As in publish.yml: each group against its own previous release, before
       # the dry run fills ./vendor/.
       - name: Semver check (thruput-rpc-api)
-        uses: thruputchain/actions/cargo-semver-checks@334358a82e2460e601b6e2734b7f42dc55dbe482
+        uses: thruputchain/actions/cargo-semver-checks@03853c0d1d77375688e5a243392545c8e3f2a6a4
         with:
           packages: ${{ env.API_PACKAGES }}
           tag-pattern: 'rpc_api-v[0-9]*.[0-9]*.[0-9]*'
           semver-checks-version: ${{ env.SEMVER_CHECKS_VERSION }}
 
       - name: Semver check (workspace crates)
-        uses: thruputchain/actions/cargo-semver-checks@334358a82e2460e601b6e2734b7f42dc55dbe482
+        uses: thruputchain/actions/cargo-semver-checks@03853c0d1d77375688e5a243392545c8e3f2a6a4
         with:
           packages: ${{ env.PRIMARY_PACKAGES }}
           tag-pattern: 'v[0-9]*.[0-9]*.[0-9]*'
           semver-checks-version: ${{ env.SEMVER_CHECKS_VERSION }}
 
       - name: Semver check (thruput-rpc-driver)
-        uses: thruputchain/actions/cargo-semver-checks@334358a82e2460e601b6e2734b7f42dc55dbe482
+        uses: thruputchain/actions/cargo-semver-checks@03853c0d1d77375688e5a243392545c8e3f2a6a4
         with:
           packages: ${{ env.DRIVER_PACKAGES }}
           tag-pattern: 'rpc_driver-v[0-9]*.[0-9]*.[0-9]*'
           semver-checks-version: ${{ env.SEMVER_CHECKS_VERSION }}
 
       - name: dry run
-        uses: thruputchain/actions/cargo-publish-dry-run@334358a82e2460e601b6e2734b7f42dc55dbe482
+        uses: thruputchain/actions/cargo-publish-dry-run@03853c0d1d77375688e5a243392545c8e3f2a6a4
         with:
           packages: ${{ env.PUBLISH_PACKAGES }}
           cargo-hack-feature-options: --feature-powerset
