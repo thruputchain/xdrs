@@ -1,11 +1,12 @@
 //! `#[xdr(untrusted)]`: only `Untrusted<T>` decodes, and the `T` comes out
 //! only through `Validate`.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "repr")]
 #[allow(unused_imports)]
 use xdrs::xdr_repr::*;
-use xdrs::{BytesM, Claims, ReadXDR, Untrusted, Validate, WriteXDR, txs};
+use xdrs::{BytesM, Claims, ReadXDR, Untrusted, Validate, ValidateAsync, WriteXDR, txs};
 
 #[derive(Clone, Debug, PartialEq, ReadXDR, WriteXDR)]
 #[cfg_attr(feature = "repr", derive(xdrs::XDR))]
@@ -301,5 +302,51 @@ fn untrusted_types_stand_in_for_their_wrappers_on_the_encode_side() {
     assert_eq!(
         txs::encode(&e).unwrap(),
         txs::encode(&Untrusted::new(e)).unwrap()
+    );
+}
+
+/// Checked by a task, which shares the value with the check.
+#[derive(Debug, PartialEq, ReadXDR, WriteXDR)]
+#[xdr(untrusted)]
+struct Batch {
+    bytes: BytesM<64>,
+}
+
+/// The sum that a batch's bytes must have, borrowed from the receiver.
+struct Expected<'a>(&'a u64);
+
+impl ValidateAsync for Batch {
+    type Context<'a> = Expected<'a>;
+    type Error = &'static str;
+    async fn validate_async(self, expected: &Expected<'_>) -> Result<Self, &'static str> {
+        let batch = Arc::new(self);
+        let shared = Arc::clone(&batch);
+        let sum = tokio::spawn(async move {
+            let bytes: &[u8] = shared.bytes.as_ref();
+            bytes.iter().copied().map(u64::from).sum::<u64>()
+        });
+        if sum.await.unwrap() != *expected.0 {
+            return Err("wrong sum");
+        }
+        Ok(Arc::into_inner(batch).unwrap())
+    }
+}
+
+#[tokio::test]
+async fn a_check_can_share_the_value_with_a_task() {
+    let batch = || Batch {
+        bytes: vec![1, 2, 3].try_into().unwrap(),
+    };
+    let bytes = txs::encode(&batch()).unwrap();
+    let decode = || txs::decode::<Untrusted<Batch>>(&bytes).unwrap();
+
+    // The check can itself run in a task: its future is `Send`.
+    let u = decode();
+    let checked = tokio::spawn(async move { u.validate_async(&Expected(&6)).await });
+    assert_eq!(checked.await.unwrap(), Ok(batch()));
+
+    assert_eq!(
+        decode().validate_async(&Expected(&7)).await,
+        Err("wrong sum")
     );
 }

@@ -946,6 +946,7 @@ dependencies = [
  "thruput-xdr-common",
  "thruput-xdr-derive",
  "thruput-xdr-repr",
+ "tokio",
 ]
 
 [[package]]
