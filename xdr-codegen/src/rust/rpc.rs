@@ -11,6 +11,9 @@
 //! - `P_V_Client`, with an async method per procedure that encodes the
 //!   arguments, sends the call and decodes the reply. Scalar arguments go
 //!   by value; others are borrowed as anything that encodes like them.
+//! - `P_V_FireAndForget`, if the version has procedures that return void: the
+//!   client's `fire_and_forget()`, with a method for each of them that returns
+//!   once the sender has taken the call and drops the reply.
 //!
 //! A non-scalar value that a side decodes, a handler's argument or a
 //! client's result, is typed `xdrs::Decoded<T>`, which is `xdrs::Untrusted<T>`
@@ -44,12 +47,14 @@ impl Gen<'_> {
         let trait_name = format_ident!("{base}");
         let dispatcher = format_ident!("{base}_Dispatcher");
         let client = format_ident!("{base}_Client");
+        let fire_and_forget = format_ident!("{base}_FireAndForget");
         let vers_value = self.value(&version.value);
         let api = quote! { ::thruput_rpc_api };
 
         let mut trait_fns = Vec::new();
         let mut dispatch_arms = Vec::new();
         let mut client_fns = Vec::new();
+        let mut fire_and_forget_fns = Vec::new();
         let mut names = HashSet::new();
         for proc in &version.procs {
             // The client's methods share a scope with its helpers. Renaming
@@ -124,13 +129,30 @@ impl Gen<'_> {
                 }
             });
 
-            let client_args = proc.args.iter().zip(&args).map(|(t, rust)| {
-                if is_scalar(t) {
-                    rust.clone()
-                } else {
-                    quote! { &(impl xdrs::EncodesAs<#rust> + ?Sized) }
-                }
-            });
+            let client_args: Vec<_> = proc
+                .args
+                .iter()
+                .zip(&args)
+                .map(|(t, rust)| {
+                    if is_scalar(t) {
+                        rust.clone()
+                    } else {
+                        quote! { &(impl xdrs::EncodesAs<#rust> + ?Sized) }
+                    }
+                })
+                .collect();
+            let encode_call = quote! {
+                // Encode the arguments straight into the call buffer, so
+                // the driver frames the call in place.
+                let mut call = self.handle.call_buf();
+                call.append_with(|buf| {
+                    let mut w = xdrs::txs::buf_writer::BufWriter::from(::core::mem::take(buf));
+                    let r = xdrs::write_xdr(&(#(#arg_names),*), &mut w);
+                    *buf = w.into();
+                    r
+                })
+                .map_err(|_| #api::RpcError::GarbageArguments)?;
+            };
             let safety = comment::plain(&[
                 "SAFETY: the call future is awaited within this method, so it lives in",
                 "this method's future along with `out` and `decode`. Once that is",
@@ -140,16 +162,7 @@ impl Gen<'_> {
             client_fns.push(quote! {
                 #safety
                 pub async fn #name(&self, #(#arg_names: #client_args),*) -> Result<#client_result, #api::RpcError> {
-                    // Encode the arguments straight into the call buffer, so
-                    // the driver frames the call in place.
-                    let mut call = self.handle.call_buf();
-                    call.append_with(|buf| {
-                        let mut w = xdrs::txs::buf_writer::BufWriter::from(::core::mem::take(buf));
-                        let r = xdrs::write_xdr(&(#(#arg_names),*), &mut w);
-                        *buf = w.into();
-                        r
-                    })
-                    .map_err(|_| #api::RpcError::GarbageArguments)?;
+                    #encode_call
                     // Decode the reply wherever the sender has it, without
                     // first copying it into an owned response.
                     let mut out = ::core::option::Option::None;
@@ -161,6 +174,22 @@ impl Gen<'_> {
                     };
                     unsafe { self.handle.send_call_decoded(Self::prog_vers(), #number, call, &mut decode) }.await?;
                     out.ok_or(#api::RpcError::SystemError)
+                }
+            });
+            if proc.result.is_none() {
+                fire_and_forget_fns.push(quote! {
+                    pub async fn #name(&self, #(#arg_names: #client_args),*) -> Result<(), #api::RpcError> {
+                        #encode_call
+                        self.handle.send_fire_and_forget(#client::prog_vers(), #number, call).await
+                    }
+                });
+            }
+        }
+        if !fire_and_forget_fns.is_empty() {
+            client_fns.push(quote! {
+                /// The void procedures, as calls that drop the reply.
+                pub fn fire_and_forget(&self) -> #fire_and_forget<'_> {
+                    #fire_and_forget { handle: &*self.handle }
                 }
             });
         }
@@ -230,6 +259,20 @@ impl Gen<'_> {
                 }
             }
         });
+        if !fire_and_forget_fns.is_empty() {
+            self.items.push(quote! {
+                /// Calls that drop the reply: `Ok` does not mean that the procedure ran.
+                #[allow(non_camel_case_types)]
+                pub struct #fire_and_forget<'a> {
+                    handle: &'a dyn #api::RpcSender,
+                }
+            });
+            self.items.push(quote! {
+                impl #fire_and_forget<'_> {
+                    #(#fire_and_forget_fns)*
+                }
+            });
+        }
     }
 }
 
@@ -244,7 +287,7 @@ fn decoded(t: &TypeSpec, rust: &TokenStream) -> TokenStream {
 }
 
 /// The client's own methods, which a procedure's method would duplicate.
-const CLIENT_HELPERS: &[&str] = &["new", "prog_vers"];
+const CLIENT_HELPERS: &[&str] = &["new", "prog_vers", "fire_and_forget"];
 
 /// Whether a client passes an argument of type `t` by value.
 fn is_scalar(t: &TypeSpec) -> bool {

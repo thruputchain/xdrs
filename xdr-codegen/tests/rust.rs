@@ -171,6 +171,11 @@ fn rejects() {
          t.x:1:50: error: a procedure cannot be named `prog_vers`, which the Rust client uses\n"
     );
     assert_eq!(
+        error("program P { version V { void fire_and_forget(void) = 0; } = 1; } = 9;\n"),
+        "t.x:1:30: error: a procedure cannot be named `fire_and_forget`, which the Rust client \
+         uses\n"
+    );
+    assert_eq!(
         error("program P { version V { void f(void) = 0; void f(int) = 1; } = 1; } = 9;\n"),
         "t.x:1:48: error: duplicate procedure `f` in version `V`\n"
     );
