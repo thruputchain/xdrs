@@ -225,6 +225,19 @@ struct Items {
 const _: () = assert!(cxs_max::<Items>().is_none());
 const _: () = assert!(txs_max::<Items>().is_none());
 
+/// A shared pointer cuts the bound, and so lets a type recurse through it.
+#[cfg(feature = "alloc")]
+#[derive(xdrs::ConstXDRSize)]
+struct Shared {
+    whole: std::sync::Arc<u32>,
+    next: Option<std::sync::Arc<Shared>>,
+}
+
+#[cfg(feature = "alloc")]
+const _: () = assert!(cxs_max::<Shared>().is_none());
+#[cfg(feature = "alloc")]
+const _: () = assert!(txs_max::<Shared>().is_none());
+
 // A single unbounded field makes the whole type unbounded, even alongside
 // bounded ones.
 #[derive(xdrs::ConstWriteXDR, xdrs::ConstXDRSize)]

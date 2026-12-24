@@ -21,6 +21,8 @@ pub(crate) struct Markers {
     pub(crate) newtype: bool,
     /// `#[rust(box_ptr)]` on a field or arm: box the type, for recursion.
     pub(crate) box_ptr: bool,
+    /// `#[rust(arc)]` on a field or arm: share the type in an `Arc`.
+    pub(crate) arc: bool,
     /// `#[rust(const=u32)]` on a constant (the default).
     pub(crate) const_u32: bool,
     /// `#[rust(const=u64)]` on a constant.
@@ -49,6 +51,7 @@ type SetMarker = fn(&mut Markers);
 const MARKERS: &[(&str, SetMarker)] = &[
     ("#[rust(newtype)]", |m| m.newtype = true),
     ("#[rust(box_ptr)]", |m| m.box_ptr = true),
+    ("#[rust(arc)]", |m| m.arc = true),
     ("#[rust(const=u32)]", |m| m.const_u32 = true),
     ("#[rust(const=u64)]", |m| m.const_u64 = true),
     ("#[rust(ConstWriteXDR)]", |m| m.const_write_xdr = true),

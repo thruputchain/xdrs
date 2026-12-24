@@ -374,6 +374,56 @@ pub mod boxed_fields {
     }
 }
 
+// An `Arc` is described as what it points to, as a `Box` is.
+pub mod shared_fields {
+    use super::*;
+    use std::sync::Arc;
+
+    #[derive(Debug, XDR)]
+    pub struct Inner {
+        pub value: u32,
+    }
+
+    #[derive(Debug, XDR)]
+    pub struct Shared {
+        pub inner: Arc<Inner>,
+        pub maybe: Option<Arc<Inner>>,
+        pub list: VecM<Arc<Inner>, 3>,
+        pub pair: [Arc<Inner>; 2],
+        pub blob: Arc<BytesM<4>>,
+        pub text: Arc<StringM<8>>,
+        pub values: Arc<VecM<u32, 3>>,
+        pub data: Arc<VecM<u8, 5>>,
+        pub option: Arc<Option<u32>>,
+        pub key: Arc<[u8; 4]>,
+        pub counts: Arc<[u32; 2]>,
+        pub id: Arc<u64>,
+        pub ids: Arc<VecM<Arc<[u8; 4]>, 2>>,
+    }
+
+    check_format! { shared_fields
+        Shared::def()
+        =>
+            "struct Shared {"
+            "	Inner inner;"
+            "	Inner *maybe;"
+            "	Inner list<3>;"
+            "	Inner pair[2];"
+            "	opaque blob<4>;"
+            "	string text<8>;"
+            "	unsigned int values<3>;"
+            "	opaque data<5>;"
+            "	unsigned int *option;"
+            "	opaque key[4];"
+            "	unsigned int counts[2];"
+            "	unsigned hyper id;"
+            "	struct {"
+            "		opaque unnamed_0[4];"
+            "	} ids<2>;"
+            "};"
+    }
+}
+
 // A field named after a Rust keyword, as XDR allows, is declared under its
 // plain name, not as `r#type`.
 #[derive(Debug, XDR)]

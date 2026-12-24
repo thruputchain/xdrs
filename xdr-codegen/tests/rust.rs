@@ -344,6 +344,119 @@ fn no_clone_leaves_out_clone() {
 }
 
 #[test]
+fn arc_shares_the_element_type() {
+    let shared = |decl: &str| {
+        let code = rust(&format!("struct S {{\n  {decl}\n}};\n")).unwrap();
+        assert!(code.contains("\nextern crate alloc;\n"), "{code}");
+        let (_, field) = code.split_once("pub x: ").unwrap();
+        field.split_once(",\n").unwrap().0.to_owned()
+    };
+    assert_eq!(shared("Big x; // #[rust(arc)]"), "alloc::sync::Arc<Big>");
+    assert_eq!(
+        shared("Big *x; // #[rust(arc)]"),
+        "Option<alloc::sync::Arc<Big>>"
+    );
+    assert_eq!(
+        shared("Big x<4>; // #[rust(arc)]"),
+        "VecM<alloc::sync::Arc<Big>, 4>"
+    );
+    assert_eq!(
+        shared("Big x[4]; // #[rust(arc)]"),
+        "[alloc::sync::Arc<Big>; 4]"
+    );
+    assert_eq!(
+        shared("struct { int a; } x; // #[rust(arc)]"),
+        "alloc::sync::Arc<S_x>"
+    );
+    assert_eq!(
+        shared("Big x; // #[rust(arc)] #[rust(untrusted)]"),
+        "alloc::sync::Arc<xdrs::Untrusted<Big>>"
+    );
+
+    let arm = rust("union U switch (int k) { case 1: Big x; // #[rust(arc)]\n};\n").unwrap();
+    assert!(arm.contains("x: alloc::sync::Arc<Big>"), "{arm}");
+
+    // Files without the marker do not name `alloc`.
+    let unmarked = rust("struct S { Big x; };\n").unwrap();
+    assert!(!unmarked.contains("alloc"), "{unmarked}");
+}
+
+#[test]
+fn an_arc_field_of_a_recursive_type_is_not_boxed_too() {
+    let src = "struct Node {\n  Node *next; // #[rust(arc)]\n  Node *other;\n};\n";
+    let options = Options {
+        recursive_types: ["Node".to_owned()].into(),
+        ..Options::default()
+    };
+    let code = generate(&xdr_codegen::parse(src).unwrap().spec, &options).unwrap();
+    assert!(
+        code.contains("pub next: Option<alloc::sync::Arc<Node>>"),
+        "{code}"
+    );
+    assert!(code.contains("pub other: Option<Box<Node>>"), "{code}");
+}
+
+#[test]
+fn rejects_misplaced_arc() {
+    const MISPLACED: &str =
+        "`#[rust(arc)]` goes on a field or arm whose type is a name, a struct or a union";
+    for (src, at) in [
+        ("typedef Big T; // #[rust(arc)]\n", "1:13"),
+        ("typedef Big T; // #[rust(newtype)] #[rust(arc)]\n", "1:13"),
+        ("typedef struct { int a; } T; // #[rust(arc)]\n", "1:27"),
+        ("// #[rust(arc)]\nstruct S { int a; };\n", "2:8"),
+        (
+            "// #[rust(arc)]\nunion U switch (int k) { case 1: void; };\n",
+            "2:7",
+        ),
+        ("// #[rust(arc)]\nenum E { A = 0 };\n", "2:6"),
+        ("enum E { A = 0 // #[rust(arc)]\n};\n", "1:10"),
+        ("// #[rust(arc)]\nconst K = 1;\n", "2:7"),
+        (
+            "// #[rust(arc)]\nnamespace n {\nstruct S { int a; };\n}\n",
+            "2:11",
+        ),
+        (
+            "// #[rust(arc)]\nprogram P { version V { void f(void) = 0; } = 1; } = 9;\n",
+            "2:9",
+        ),
+        (
+            "program P { version V { void f(void) = 0; // #[rust(arc)]\n} = 1; } = 9;\n",
+            "1:30",
+        ),
+        ("struct S {\n  void; // #[rust(arc)]\n};\n", "2:3"),
+        ("struct S {\n  int a; // #[rust(arc)]\n};\n", "2:3"),
+        ("struct S {\n  opaque a[4]; // #[rust(arc)]\n};\n", "2:3"),
+        ("struct S {\n  opaque a<>; // #[rust(arc)]\n};\n", "2:3"),
+        ("struct S {\n  string a<>; // #[rust(arc)]\n};\n", "2:3"),
+        (
+            "struct S {\n  enum { A = 0 } a; // #[rust(arc)]\n};\n",
+            "2:3",
+        ),
+        (
+            "union U switch (int k) {\ncase 0:\n  void; // #[rust(arc)]\n};\n",
+            "3:3",
+        ),
+    ] {
+        assert_eq!(
+            error(src),
+            format!("t.x:{at}: error: {MISPLACED}\n"),
+            "{src}"
+        );
+    }
+
+    assert_eq!(
+        error("struct S {\n  Big a; // #[rust(arc)] #[rust(box_ptr)]\n};\n"),
+        "t.x:2:3: error: a field or arm takes `#[rust(arc)]` or `#[rust(box_ptr)]`, not both\n"
+    );
+    assert_eq!(
+        error("// #[rust(ConstWriteXDR)]\nstruct S {\n  Big a; // #[rust(arc)]\n};\n"),
+        "t.x:3:3: error: a type marked `#[rust(ConstWriteXDR)]` cannot hold a field marked \
+         `#[rust(arc)]`: `Arc<T>` has no const writer\n"
+    );
+}
+
+#[test]
 fn rust_keywords_are_raw() {
     let code = rust("struct S { int type; int match; };\n").unwrap();
     assert!(code.contains("pub r#type: i32"), "{code}");

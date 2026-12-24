@@ -39,6 +39,7 @@ typedef opaque Token<16>; // #[rust(newtype)] #[rust(private_inner)]
 
 typedef Tx TxBatch<MAX_BATCH>;
 typedef unsigned hyper Amount;
+typedef int Pair[2];
 
 // A schema type with the name a generic parameter would most likely take.
 typedef int T;
@@ -83,6 +84,29 @@ case TRUE:
   struct {
     WrappedBulk parts<>;
   } found;
+case FALSE:
+  void;
+};
+
+// Fields of a type without Clone, shared, so that what holds them has it.
+// The last shares a whole vector, and `list` each of its elements.
+struct Shares {
+  Bulk whole; // #[rust(arc)]
+  Bulk *maybe; // #[rust(arc)]
+  Bulk list<4>; // #[rust(arc)]
+  Bulk pair[2]; // #[rust(arc)]
+  TxBatch txs; // #[rust(arc)]
+};
+
+// Aliases of a scalar and of an array.
+struct SharedAliases {
+  Amount amount; // #[rust(arc)]
+  Pair pair; // #[rust(arc)]
+};
+
+union SharesResult switch (bool ok) {
+case TRUE:
+  Shares shares; // #[rust(arc)]
 case FALSE:
   void;
 };
@@ -305,6 +329,11 @@ typedef SignedRequest SignedRequests<>; // #[rust(untrusted)]
 
 // A plain alias of an untrusted type, which a procedure takes and returns.
 typedef SignedRequest SignedAlias; // #[rust(untrusted)]
+
+// An unchecked value that several holders share.
+struct SharedRequest {
+  SignedRequest request; // #[rust(untrusted)] #[rust(arc)]
+};
 
 union Relayed switch (int kind) {
 case 0:

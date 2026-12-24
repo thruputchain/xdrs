@@ -60,6 +60,7 @@ pub fn generate(spec: &Spec, options: &Options) -> Result<String, Vec<Diagnostic
         aliases,
         members,
         untrusted,
+        uses_arc: false,
         items: Vec::new(),
         diags: Vec::new(),
     };
@@ -178,6 +179,8 @@ pub(crate) struct Gen<'o> {
     /// The file's structs and unions marked `#[rust(untrusted)]`, which its
     /// fields, arms and typedefs cannot hold.
     untrusted: HashSet<String>,
+    /// Whether a field or arm is marked `#[rust(arc)]`.
+    uses_arc: bool,
     /// Top-level Rust items, each printed separately.
     items: Vec<TokenStream>,
     diags: Vec<Diagnostic>,
@@ -206,6 +209,9 @@ impl Gen<'_> {
         let xdrs = self.gated_any(&["xdrs", "spec"], quote! { use xdrs::*; });
         let spec = self.gated("spec", quote! { use xdrs::xdr_repr::*; });
         let serde = self.gated("serde", quote! { use ::serde::{Deserialize, Serialize}; });
+        // Declared here, so that the module needs nothing of its crate's root,
+        // with or without the standard library.
+        let alloc = self.uses_arc.then(|| quote! { extern crate alloc; });
         quote! {
             #![allow(non_camel_case_types)]
             #![allow(non_snake_case)]
@@ -215,6 +221,7 @@ impl Gen<'_> {
             #![allow(unused_variables)]
             #![allow(clippy::unnecessary_cast)]
 
+            #alloc
             use crate::*;
             use core::ops::{Deref, DerefMut};
             use core::option::Option;
@@ -502,11 +509,11 @@ impl Gen<'_> {
     }
 
     /// The Rust type of a declaration. `decl` holds the declaration's own
-    /// markers: `#[rust(box_ptr)]` boxes the element type, and
-    /// `#[rust(untrusted)]` wraps it in `xdrs::Untrusted`, as a field, arm or
-    /// typedef that holds an untrusted type must. `container` holds the
-    /// markers of the type the declaration is in, which inline types defined
-    /// in it inherit.
+    /// markers: `#[rust(box_ptr)]` boxes the element type, `#[rust(arc)]`
+    /// shares it in an `Arc`, and `#[rust(untrusted)]` wraps it in
+    /// `xdrs::Untrusted`, as a field, arm or typedef that holds an untrusted
+    /// type must. `container` holds the markers of the type the declaration
+    /// is in, which inline types defined in it inherit.
     fn decl_type(
         &mut self,
         ty: &DeclType,
@@ -523,6 +530,31 @@ impl Gen<'_> {
             )
         {
             self.untrusted_needs_named_type(span);
+        }
+        if decl.arc {
+            self.uses_arc = true;
+            // Whether there is an element type that can be large.
+            let shareable = match ty {
+                DeclType::Plain(t)
+                | DeclType::Optional(t)
+                | DeclType::Array { elem: t, .. }
+                | DeclType::VarArray { elem: t, .. } => matches!(
+                    t,
+                    TypeSpec::Named(_) | TypeSpec::Struct(_) | TypeSpec::Union(_)
+                ),
+                DeclType::Opaque { .. } | DeclType::VarOpaque { .. } | DeclType::String { .. } => {
+                    false
+                }
+            };
+            if !shareable {
+                self.misplaced_arc(span);
+            }
+            if decl.box_ptr {
+                self.error(
+                    span,
+                    "a field or arm takes `#[rust(arc)]` or `#[rust(box_ptr)]`, not both",
+                );
+            }
         }
         let elem = |g: &mut Self, t: &TypeSpec| {
             let named = matches!(t, TypeSpec::Named(_));
@@ -546,7 +578,10 @@ impl Gen<'_> {
             if untrusted && named {
                 rust = quote! { xdrs::Untrusted<#rust> };
             }
-            if g.boxed(t, inline_name, decl.box_ptr) {
+            if decl.arc {
+                // Indirection enough for a recursive type.
+                quote! { alloc::sync::Arc<#rust> }
+            } else if g.boxed(t, inline_name, decl.box_ptr) {
                 quote! { Box<#rust> }
             } else {
                 rust
@@ -623,6 +658,17 @@ impl Gen<'_> {
 
     fn item(&mut self, item: &Item) {
         let comment = Comment::parse(&item.comment);
+        // `#[rust(arc)]` goes on fields and arms, never on a definition.
+        match &item.kind {
+            ItemKind::Typedef(Declaration { name, .. })
+            | ItemKind::Enum(Named { name, .. })
+            | ItemKind::Struct(Named { name, .. })
+            | ItemKind::Union(Named { name, .. }) => self.no_arc(&comment, name.span),
+            ItemKind::Const(c) => self.no_arc(&comment, c.name.span),
+            ItemKind::Program(p) => self.no_arc(&comment, p.name.span),
+            ItemKind::Namespace(ns) => self.no_arc(&comment, ns.name.span),
+            ItemKind::Literal(_) => {}
+        }
         match &item.kind {
             ItemKind::Typedef(decl) if comment.markers.newtype => {
                 self.no_untrusted(&comment, decl.name.span);
@@ -703,10 +749,25 @@ impl Gen<'_> {
         }
     }
 
-    /// Rejects an untrusted field in a type marked `#[rust(ConstWriteXDR)]`:
-    /// the derived const writer calls each field's own const methods, which
-    /// `Untrusted<T>` cannot forward to.
-    pub(super) fn no_untrusted_const_writer(
+    /// Rejects `#[rust(arc)]` in the comment of anything but a field or arm,
+    /// where it would otherwise be dropped without effect.
+    pub(super) fn no_arc(&mut self, comment: &Comment, span: Span) {
+        if comment.markers.arc {
+            self.misplaced_arc(span);
+        }
+    }
+
+    fn misplaced_arc(&mut self, span: Span) {
+        self.error(
+            span,
+            "`#[rust(arc)]` goes on a field or arm whose type is a name, a struct or a union",
+        );
+    }
+
+    /// Rejects an untrusted or shared field in a type marked
+    /// `#[rust(ConstWriteXDR)]`: the derived const writer calls each field's
+    /// own const methods, which `Untrusted<T>` and `Arc<T>` cannot forward to.
+    pub(super) fn check_const_writer(
         &mut self,
         container: Markers,
         field_comment: &Comment,
@@ -717,6 +778,13 @@ impl Gen<'_> {
                 span,
                 "a type marked `#[rust(ConstWriteXDR)]` cannot hold a field marked \
                  `#[rust(untrusted)]`: `Untrusted<T>` has no const writer",
+            );
+        }
+        if container.const_write_xdr && field_comment.markers.arc {
+            self.error(
+                span,
+                "a type marked `#[rust(ConstWriteXDR)]` cannot hold a field marked \
+                 `#[rust(arc)]`: `Arc<T>` has no const writer",
             );
         }
     }
@@ -1018,11 +1086,12 @@ impl Gen<'_> {
                 // `void;` has no type to mark either.
                 self.no_untrusted(&field_comment, member.span);
                 self.reject_no_clone(&field_comment, member.span);
+                self.no_arc(&field_comment, member.span);
                 continue;
             };
             self.no_private_inner(&field_comment, decl.name.span);
             self.reject_no_clone(&field_comment, decl.name.span);
-            self.no_untrusted_const_writer(markers, &field_comment, member.span);
+            self.check_const_writer(markers, &field_comment, member.span);
             let inline_name = format!("{name}_{}", decl.name.name);
             let ty = self.decl_type(
                 &decl.ty,
@@ -1088,6 +1157,7 @@ impl Gen<'_> {
             self.no_private_inner(&member_comment, member.name.span);
             self.no_untrusted(&member_comment, member.name.span);
             self.reject_no_clone(&member_comment, member.name.span);
+            self.no_arc(&member_comment, member.name.span);
             let doc = member_comment.attrs();
             let ident = self.name(&member.name);
             let value = self.member_value(&member.value, body);
