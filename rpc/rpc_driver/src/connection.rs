@@ -936,9 +936,10 @@ impl ConnectionHandle {
         // Fail all pending requests. Wakes callers parked in poll_fn,
         // which will see the entry removed and return Err(SystemError).
         poison_calls(&self.connection_state);
-        self.unanswered.store(0, Ordering::Relaxed);
 
         self.writer.close();
+        // Once closed, the writer refuses calls, and each uncounts itself.
+        self.unanswered.store(0, Ordering::Relaxed);
         let mut shutdown = ConnectionShutdown {
             client_read_runner: lock(&self.client_read_runner).take(),
         };
