@@ -213,7 +213,9 @@ impl Writer {
             output_admission_threshold_bytes: config
                 .output_admission_threshold_bytes
                 .unwrap_or(usize::MAX),
-            fire_and_forget_backlog_bytes: config.fire_and_forget_backlog_bytes,
+            fire_and_forget_backlog_bytes: config
+                .fire_and_forget_backlog_bytes
+                .unwrap_or(usize::MAX),
             blocked: AtomicBool::new(false),
             #[cfg(test)]
             write_calls: AtomicUsize::new(0),
@@ -1194,12 +1196,6 @@ impl ConnectionHandle {
     pub fn num_pending_requests(&self) -> usize {
         self.pending_count.load(Ordering::Relaxed)
     }
-
-    /// What a pool compares to choose a connection, least first: whether the
-    /// socket is full, then the pending requests. Lock-free.
-    pub(crate) fn load(&self) -> (bool, usize) {
-        (self.writer.is_blocked(), self.num_pending_requests())
-    }
 }
 
 /// A call's registration; dropping it cancels the call. It only borrows the
@@ -2121,7 +2117,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_backlog_refuses_fire_and_forget_calls_only() {
-        let config = crate::ConnectionConfig::default().with_fire_and_forget_backlog_bytes(100);
+        let config =
+            crate::ConnectionConfig::default().with_fire_and_forget_backlog_bytes(Some(100));
         let (handle, mut peer, _peer_write) = live_pair_with_config(&config).await;
         let fire = async || {
             handle

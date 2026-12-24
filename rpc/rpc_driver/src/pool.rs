@@ -795,7 +795,13 @@ impl DynamicPool {
                 let has_room = || self.has_room(open);
                 let least_loaded = conns
                     .iter_mut()
-                    .map(|conn| (conn.handle.load(), conn))
+                    .map(|conn| {
+                        let handle = &conn.handle;
+                        (
+                            (handle.writer.is_blocked(), handle.num_pending_requests()),
+                            conn,
+                        )
+                    })
                     .min_by_key(|&(load, _)| load);
                 match least_loaded {
                     Some((load, conn)) if load == (false, 0) || !has_room() => {
