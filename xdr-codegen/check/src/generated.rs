@@ -10,6 +10,7 @@
 #![allow(dead_code)]
 #![allow(unused_variables)]
 #![allow(clippy::unnecessary_cast)]
+extern crate alloc;
 use crate::*;
 use core::ops::{Deref, DerefMut};
 use core::option::Option;
@@ -512,6 +513,45 @@ impl BulkResult {
         match self {
             BulkResult::TRUE { .. } => true,
             BulkResult::FALSE => false,
+        }
+    }
+}
+
+// Fields of a type without Clone, shared, so that what holds them has it.
+// The last shares a whole vector, and `list` each of its elements.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[derive(XDR)]
+#[derive(schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(C)]
+pub struct Shares {
+    pub whole: alloc::sync::Arc<Bulk>,
+    pub maybe: Option<alloc::sync::Arc<Bulk>>,
+    pub list: VecM<alloc::sync::Arc<Bulk>, 4>,
+    pub pair: [alloc::sync::Arc<Bulk>; 2],
+    pub txs: alloc::sync::Arc<TxBatch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[derive(XDR)]
+#[xdr(discriminant = "bool")]
+#[derive(schemars::JsonSchema)]
+#[repr(i32)]
+#[non_exhaustive]
+pub enum SharesResult {
+    TRUE { shares: alloc::sync::Arc<Shares> } = true as i32,
+    FALSE = false as i32,
+}
+
+impl SharesResult {
+    #[allow(clippy::match_single_binding)]
+    pub fn ok(&self) -> bool {
+        match self {
+            SharesResult::TRUE { .. } => true,
+            SharesResult::FALSE => false,
         }
     }
 }
@@ -1770,6 +1810,17 @@ pub type SignedRequests = VecM<xdrs::Untrusted<SignedRequest>>;
 
 // A plain alias of an untrusted type, which a procedure takes and returns.
 pub type SignedAlias = xdrs::Untrusted<SignedRequest>;
+
+// An unchecked value that several holders share.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[derive(XDR)]
+#[derive(schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(C)]
+pub struct SharedRequest {
+    pub request: alloc::sync::Arc<xdrs::Untrusted<SignedRequest>>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]

@@ -922,6 +922,72 @@ mod tests {
         );
     }
 
+    fn bulk(byte: u8) -> Bulk {
+        Bulk {
+            bytes: vec![byte; 5].try_into().unwrap(),
+        }
+    }
+
+    fn shares() -> Shares {
+        Shares {
+            whole: Arc::new(bulk(1)),
+            maybe: Some(Arc::new(bulk(2))),
+            list: vec![Arc::new(bulk(3))].try_into().unwrap(),
+            pair: [Arc::new(bulk(4)), Arc::new(bulk(5))],
+            txs: Arc::new(vec![tx()].try_into().unwrap()),
+        }
+    }
+
+    // Cloning the holder of an `Arc` field does not copy what it shares.
+    #[test]
+    fn clones_share_arc_fields() {
+        let shares = shares();
+        let clone = shares.clone();
+        assert!(Arc::ptr_eq(&shares.whole, &clone.whole));
+        assert!(Arc::ptr_eq(&shares.txs, &clone.txs));
+    }
+
+    #[test]
+    fn arc_fields_encode_as_what_they_share() {
+        let shares = shares();
+        let bare = (
+            (bulk(1), Some(bulk(2))),
+            xdr_common::VecM::<Bulk, 4>::try_from(vec![bulk(3)]).unwrap(),
+            [bulk(4), bulk(5)],
+            TxBatch::try_from(vec![tx()]).unwrap(),
+        );
+        assert_eq!(txs(&shares), txs(&bare));
+        assert_eq!(cxs(&shares), cxs(&bare));
+        assert_eq!(xdrs::txs::decode::<Shares>(&txs(&shares)).unwrap(), shares);
+
+        let result = SharesResult::TRUE {
+            shares: Arc::new(shares),
+        };
+        assert_eq!(
+            xdrs::txs::decode::<SharesResult>(&txs(&result)).unwrap(),
+            result
+        );
+    }
+
+    #[test]
+    fn arc_fields_are_described_as_what_they_share() {
+        use xdrs::xdr_repr::XDR;
+        assert_eq!(
+            Shares::def().to_string(),
+            "struct Shares {\n\tBulk whole;\n\tBulk *maybe;\n\tBulk list<4>;\n\
+             \tBulk pair[2];\n\tTx txs<4>;\n};\n"
+        );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn arc_fields_serialize_as_what_they_share() {
+        let shares = shares();
+        let json = serde_json::to_value(&shares).unwrap();
+        assert_eq!(json["whole"], serde_json::to_value(bulk(1)).unwrap());
+        assert_eq!(serde_json::from_value::<Shares>(json).unwrap(), shares);
+    }
+
     // Without the xdrs derives, a default arm is a plain variant.
     #[test]
     fn default_arms_without_the_xdrs_derives() {
@@ -1064,6 +1130,24 @@ mod untrusted {
                 .unwrap()
             );
         });
+    }
+
+    #[test]
+    fn a_shared_unchecked_value_encodes_as_the_bare_one() {
+        let shared = SharedRequest {
+            request: Arc::new(xdrs::Untrusted::new(request(7, *b"key7"))),
+        };
+        let bytes = xdrs::txs::encode(&shared).unwrap();
+        assert_eq!(bytes, xdrs::txs::encode(&request(7, *b"key7")).unwrap());
+        let back = xdrs::txs::decode::<SharedRequest>(&bytes).unwrap();
+        assert_eq!(back.clone(), shared);
+        let keys = SignedServer {
+            keys: vec![(7, *b"key7")],
+        };
+        // The one holder left takes the value out to check it.
+        drop(shared);
+        let unchecked = Arc::into_inner(back.request).unwrap();
+        assert_eq!(unchecked.validate(&keys), Ok(request(7, *b"key7")));
     }
 
     #[test]

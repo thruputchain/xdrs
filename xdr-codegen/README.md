@@ -238,12 +238,13 @@ them from the output, along with any comment line that held only markers.
 |---|---|---|
 | `#[rust(newtype)]` | typedef | A transparent struct wrapping the type, rather than an alias |
 | `#[rust(box_ptr)]` | field or arm | Box the element type |
+| `#[rust(arc)]` | field or arm of a named, struct or union type | Share the element type in an `Arc`. See below. |
 | `#[rust(const=u64)]` | const | Type `u64` |
 | `#[rust(const=u32)]` | const | Type `u32`, the default |
 | `#[rust(ConstWriteXDR)]` | enum, struct, union | Also derive `ConstWriteXDR` |
 | `#[rust(no_debug)]` | enum, struct, union, newtype | Leave out `Debug`. Inline types defined within do not inherit this. |
 | `#[rust(no_eq)]` | enum, struct, union, newtype | Derive only `Clone`, `Debug`, `PartialEq` and `PartialOrd` |
-| `#[rust(no_clone)]` | struct, union, newtype except of a fixed opaque | Leave out `Clone`, for a type too large to copy by accident. A type that holds one needs the marker too, or its derived `Clone` does not compile. Inline structs and unions defined within inherit this. |
+| `#[rust(no_clone)]` | struct, union, newtype except of a fixed opaque | Leave out `Clone`, for a type too large to copy by accident. A type that holds one needs the marker too, or its derived `Clone` does not compile, unless it holds it in a `#[rust(arc)]` field. Inline structs and unions defined within inherit this. |
 | `#[rust(private_inner)]` | newtype | Keep the wrapped value to the crate: no `From`, `Deref` or `DerefMut`, and `new` and `into_inner` are `pub(crate)`. See below. |
 | `#[rust(untrusted)]` | struct, union | Decode only as `xdrs::Untrusted<T>`, which yields the value through `Validate`. See below. |
 | `#[rust(untrusted)]` | field, arm or typedef of a struct or union type | Hold the type as `xdrs::Untrusted<T>`, as a field of an untrusted type must. See below. |
@@ -251,6 +252,25 @@ them from the output, along with any comment line that held only markers.
 
 `--recursive_type T` boxes `T` everywhere, as `#[rust(box_ptr)]` does for
 a single field.
+
+`#[rust(arc)]` is for a large value that several holders need, such as a
+block that is stored, relayed and served: cloning the type that holds it
+clones the `Arc`, not the value. As with `box_ptr`, the element is shared, so
+`Block *b`, `Block b<>` and `Block b[2]` become `Option<Arc<Block>>`,
+`VecM<Arc<Block>>` and `[Arc<Block>; 2]`. To share a whole vector or opaque,
+name it in a typedef and mark the field of that type. The encoding, the
+derived spec and the JSON are those of the value itself.
+
+- The type is written `alloc::sync::Arc`, and the module declares
+  `extern crate alloc` for itself, so it works in a `no_std` crate too.
+- `xdrs` needs its `alloc` feature.
+- Under the `serde` feature, the crate must also turn on `serde`'s own `rc`
+  feature, or the derives do not compile. Decoding JSON gives each field an
+  `Arc` of its own, as decoding XDR does.
+- With `#[rust(untrusted)]` the field is an `Arc<xdrs::Untrusted<T>>`.
+- A field cannot have `#[rust(box_ptr)]` too, and `--recursive_type` does not
+  box it: the `Arc` is indirection enough.
+- A type marked `#[rust(ConstWriteXDR)]` cannot hold such a field.
 
 `#[rust(private_inner)]` is for a value whose representation callers should
 not depend on, such as a time whose unit may change. Code outside the crate

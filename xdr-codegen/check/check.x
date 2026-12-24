@@ -87,6 +87,23 @@ case FALSE:
   void;
 };
 
+// Fields of a type without Clone, shared, so that what holds them has it.
+// The last shares a whole vector, and `list` each of its elements.
+struct Shares {
+  Bulk whole; // #[rust(arc)]
+  Bulk *maybe; // #[rust(arc)]
+  Bulk list<4>; // #[rust(arc)]
+  Bulk pair[2]; // #[rust(arc)]
+  TxBatch txs; // #[rust(arc)]
+};
+
+union SharesResult switch (bool ok) {
+case TRUE:
+  Shares shares; // #[rust(arc)]
+case FALSE:
+  void;
+};
+
 // Case values have the switch type: unsigned cases of 2^31 and up, and
 // negative signed ones, must compile and keep their value.
 // A schema constant may have any name, including one x23c might pick for
@@ -305,6 +322,11 @@ typedef SignedRequest SignedRequests<>; // #[rust(untrusted)]
 
 // A plain alias of an untrusted type, which a procedure takes and returns.
 typedef SignedRequest SignedAlias; // #[rust(untrusted)]
+
+// An unchecked value that several holders share.
+struct SharedRequest {
+  SignedRequest request; // #[rust(untrusted)] #[rust(arc)]
+};
 
 union Relayed switch (int kind) {
 case 0:

@@ -13,7 +13,8 @@ workspace = true
 [features]
 default = ["std"]
 std = []
-serde = ["dep:serde", "xdrs/serde"]
+# `rc` for the fields marked `#[rust(arc)]`.
+serde = ["dep:serde", "serde/rc", "xdrs/serde"]
 
 [dependencies]
 async-trait = "0.1.89"

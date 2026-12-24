@@ -314,24 +314,6 @@ impl<T: HasTypeSpec> Declare for Option<T> {
     }
 }
 
-const _: () = {
-    use alloc::boxed::Box;
-
-    impl<T: HasTypeDef> HasTypeDef for Box<T> {
-        fn type_def() -> TypeDef {
-            T::type_def()
-        }
-
-        fn type_ident() -> Ident {
-            T::type_ident()
-        }
-
-        fn named_declaration(name: Ident) -> Declaration {
-            T::named_declaration(name)
-        }
-    }
-};
-
 /// `N` as an XDR length or bound.
 #[expect(
     clippy::cast_possible_truncation,
@@ -714,75 +696,103 @@ const _: () = {
     }
 };
 
+/// Describes an owning pointer, `Box<T>` or `Arc<T>`, as what it points to.
+macro_rules! impl_pointer {
+    ($ptr:ident) => {
+        impl<T: HasTypeDef> HasTypeDef for $ptr<T> {
+            fn type_def() -> TypeDef {
+                T::type_def()
+            }
+
+            fn type_ident() -> Ident {
+                T::type_ident()
+            }
+
+            fn named_declaration(name: Ident) -> Declaration {
+                T::named_declaration(name)
+            }
+        }
+
+        impl<const MAX: u32> Declare for $ptr<BytesM<MAX>> {
+            fn declare(name: Ident) -> Declaration {
+                BytesM::<MAX>::declare(name)
+            }
+        }
+
+        impl<const MAX: u32> Declare for $ptr<StringM<MAX>> {
+            fn declare(name: Ident) -> Declaration {
+                StringM::<MAX>::declare(name)
+            }
+        }
+
+        impl<T, const MAX: u32> Declare for $ptr<VecM<T, MAX>>
+        where
+            T: HasTypeSpec + StaticIfNoAlloc,
+        {
+            fn declare(name: Ident) -> Declaration {
+                VecM::<T, MAX>::declare(name)
+            }
+        }
+
+        impl<const MAX: u32> Declare for $ptr<VecM<u8, MAX>> {
+            fn declare(name: Ident) -> Declaration {
+                BytesM::<MAX>::declare(name)
+            }
+        }
+
+        impl<const MAX: u32> HasTypeSpec for $ptr<BytesM<MAX>> {
+            fn type_spec() -> TypeSpec {
+                BytesM::<MAX>::type_spec()
+            }
+        }
+
+        impl<const MAX: u32> HasTypeSpec for $ptr<StringM<MAX>> {
+            fn type_spec() -> TypeSpec {
+                StringM::<MAX>::type_spec()
+            }
+        }
+
+        impl<T, const MAX: u32> HasTypeSpec for $ptr<VecM<T, MAX>>
+        where
+            T: HasTypeSpec + StaticIfNoAlloc,
+        {
+            fn type_spec() -> TypeSpec {
+                VecM::<T, MAX>::type_spec()
+            }
+        }
+
+        impl<const MAX: u32> HasTypeSpec for $ptr<VecM<u8, MAX>> {
+            fn type_spec() -> TypeSpec {
+                BytesM::<MAX>::type_spec()
+            }
+        }
+
+        impl<T: HasTypeSpec> Declare for $ptr<Option<T>> {
+            fn declare(name: Ident) -> Declaration {
+                <Option<T>>::declare(name)
+            }
+        }
+
+        impl<T: HasTypeSpec> HasTypeSpec for $ptr<Option<T>> {
+            fn type_spec() -> TypeSpec {
+                <Option<T>>::type_spec()
+            }
+        }
+    };
+}
+
 const _: () = {
     use alloc::boxed::Box;
     use xdr_common::{BytesM, StaticIfNoAlloc, StringM, VecM};
+    impl_pointer!(Box);
+};
 
-    impl<const MAX: u32> Declare for Box<BytesM<MAX>> {
-        fn declare(name: Ident) -> Declaration {
-            BytesM::<MAX>::declare(name)
-        }
-    }
-
-    impl<const MAX: u32> Declare for Box<StringM<MAX>> {
-        fn declare(name: Ident) -> Declaration {
-            StringM::<MAX>::declare(name)
-        }
-    }
-
-    impl<T, const MAX: u32> Declare for Box<VecM<T, MAX>>
-    where
-        T: HasTypeSpec + StaticIfNoAlloc,
-    {
-        fn declare(name: Ident) -> Declaration {
-            VecM::<T, MAX>::declare(name)
-        }
-    }
-
-    impl<const MAX: u32> Declare for Box<VecM<u8, MAX>> {
-        fn declare(name: Ident) -> Declaration {
-            BytesM::<MAX>::declare(name)
-        }
-    }
-
-    impl<const MAX: u32> HasTypeSpec for Box<BytesM<MAX>> {
-        fn type_spec() -> TypeSpec {
-            BytesM::<MAX>::type_spec()
-        }
-    }
-
-    impl<const MAX: u32> HasTypeSpec for Box<StringM<MAX>> {
-        fn type_spec() -> TypeSpec {
-            StringM::<MAX>::type_spec()
-        }
-    }
-
-    impl<T, const MAX: u32> HasTypeSpec for Box<VecM<T, MAX>>
-    where
-        T: HasTypeSpec + StaticIfNoAlloc,
-    {
-        fn type_spec() -> TypeSpec {
-            VecM::<T, MAX>::type_spec()
-        }
-    }
-
-    impl<const MAX: u32> HasTypeSpec for Box<VecM<u8, MAX>> {
-        fn type_spec() -> TypeSpec {
-            BytesM::<MAX>::type_spec()
-        }
-    }
-
-    impl<T: HasTypeSpec> Declare for Box<Option<T>> {
-        fn declare(name: Ident) -> Declaration {
-            <Option<T>>::declare(name)
-        }
-    }
-
-    impl<T: HasTypeSpec> HasTypeSpec for Box<Option<T>> {
-        fn type_spec() -> TypeSpec {
-            <Option<T>>::type_spec()
-        }
-    }
+// `alloc::sync` exists only on targets with pointer-sized atomics.
+#[cfg(target_has_atomic = "ptr")]
+const _: () = {
+    use alloc::sync::Arc;
+    use xdr_common::{BytesM, StaticIfNoAlloc, StringM, VecM};
+    impl_pointer!(Arc);
 };
 
 #[cfg(feature = "heapless")]

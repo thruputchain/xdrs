@@ -6,11 +6,11 @@
 //!
 //! Bounds fold through by-value layout only; boundedness does not cross
 //! pointers. The blanket `&T` impl is a literal `None` that never names the
-//! pointee's bound, and the `Box<T>` and element-generic `VecM<T, MAX>`
-//! impls are likewise literal `None` (heap-backed indirection). This is what
-//! makes const-evaluation cycles impossible for recursive types: recursion
-//! must pass through indirection, and every indirection bounds to `None`
-//! without evaluating anything further.
+//! pointee's bound, and the `Box<T>`, `Arc<T>` and element-generic
+//! `VecM<T, MAX>` impls are likewise literal `None` (heap-backed
+//! indirection). This is what makes const-evaluation cycles impossible for
+//! recursive types: recursion must pass through indirection, and every
+//! indirection bounds to `None` without evaluating anything further.
 //!
 //! `u8` deliberately does not implement [`ConstMaxSize`]: a lone `u8` is not
 //! XDR-encodable, and its absence is what keeps the `[u8; N]`/`[T; N]` and
@@ -30,7 +30,7 @@ use xdr_common::{BytesM, StaticIfNoAlloc, StringM, VecM};
 ///
 /// `MAX_SIZE` is `Some(bound)` when a finite bound exists, or `None` when
 /// the type is unbounded, reached through indirection (`&T`, `Box<T>`,
-/// `VecM<T, MAX>`), or its bound overflows `usize` on this target.
+/// `Arc<T>`, `VecM<T, MAX>`), or its bound overflows `usize` on this target.
 ///
 /// Implemented for user types via `#[derive(ConstXDRSize)]`; implement
 /// manually for foreign types.
@@ -85,6 +85,12 @@ impl<T: ?Sized> ConstMaxSize for &T {
 // (see below) and takes `T`'s bound; this covers the `alloc` heap `Box`.
 #[cfg(feature = "alloc")]
 impl<T: ?Sized> ConstMaxSize for alloc::boxed::Box<T> {
+    const MAX_SIZE: Option<usize> = None;
+}
+
+// A shared `Arc` is indirection as well, and cuts the fold as `Box` does.
+#[cfg(all(feature = "alloc", target_has_atomic = "ptr"))]
+impl<T: ?Sized> ConstMaxSize for alloc::sync::Arc<T> {
     const MAX_SIZE: Option<usize> = None;
 }
 

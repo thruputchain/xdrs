@@ -71,8 +71,9 @@ impl Gen<'_> {
             if arm.member.decl.is_none() {
                 // `void;` has no type to mark.
                 self.no_untrusted(&arm_comment, arm.member.span);
+                self.no_arc(&arm_comment, arm.member.span);
             }
-            self.no_untrusted_const_writer(markers, &arm_comment, arm.member.span);
+            self.check_const_writer(markers, &arm_comment, arm.member.span);
             let payload = match &arm.member.decl {
                 Some(decl) => {
                     let inline_name = format!("{name}_{}", decl.name.name);

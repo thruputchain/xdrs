@@ -106,6 +106,7 @@ impl Gen<'_> {
             self.no_private_inner(&proc_comment, proc.name.span);
             self.no_untrusted(&proc_comment, proc.name.span);
             self.reject_no_clone(&proc_comment, proc.name.span);
+            self.no_arc(&proc_comment, proc.name.span);
             let doc = proc_comment.attrs();
 
             trait_fns.push(quote! {
