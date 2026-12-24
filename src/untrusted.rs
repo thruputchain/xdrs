@@ -3,7 +3,8 @@
 //!
 //! A type derived with `#[derive(ReadXDR)] #[xdr(untrusted)]` gets no
 //! `ReadXDR` impl of its own: only [`Untrusted<T>`] decodes, and the `T`
-//! comes out only through [`Untrusted::validate`]. The encoding is
+//! comes out only through [`Untrusted::validate`], or
+//! [`Untrusted::validate_async`] for a check that awaits. The encoding is
 //! unchanged, since `Untrusted<T>` writes exactly the bytes `T` does.
 //!
 //! The check covers XDR decoding only: serde's `Deserialize`, where a type
@@ -72,6 +73,58 @@ pub trait Validate {
     fn validate(&self, ctx: &Self::Context<'_>) -> Result<(), Self::Error>;
 }
 
+/// The check of a `T` that is too much work for one thread, or that has to
+/// wait: [`Validate`] as an async function that owns the value.
+///
+/// A spawned task cannot borrow the value it works on, so the check takes the
+/// value, can share it with its tasks in an `Arc`, and hands it back if it
+/// passes. A type has either this check or [`Validate`]'s.
+///
+/// ```
+/// use std::sync::Arc;
+/// use xdrs::{Untrusted, ValidateAsync};
+///
+/// #[derive(Debug, PartialEq)]
+/// struct Batch(Vec<u8>);
+///
+/// impl ValidateAsync for Batch {
+///     type Context<'a> = u64;
+///     type Error = &'static str;
+///     async fn validate_async(self, sum: &u64) -> Result<Self, &'static str> {
+///         let batch = Arc::new(self);
+///         let shared = Arc::clone(&batch);
+///         let task = tokio::spawn(async move {
+///             shared.0.iter().copied().map(u64::from).sum::<u64>()
+///         });
+///         if task.await.map_err(|_| "the task failed")? != *sum {
+///             return Err("wrong sum");
+///         }
+///         Arc::into_inner(batch).ok_or("still shared")
+///     }
+/// }
+///
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() {
+/// let batch = Untrusted::new(Batch(vec![1, 2]));
+/// assert_eq!(batch.validate_async(&3).await, Ok(Batch(vec![1, 2])));
+/// # }
+/// ```
+pub trait ValidateAsync: Sized {
+    /// What the check consults.
+    type Context<'a>: ?Sized;
+
+    /// Why a value failed the check.
+    type Error;
+
+    /// Checks `self` in `ctx`, and returns it if it passes.
+    // `ctx` has one lifetime for the borrow and the context: with two, an impl
+    // that names its context's type would not match this declaration.
+    fn validate_async<'a>(
+        self,
+        ctx: &'a Self::Context<'a>,
+    ) -> impl Future<Output = Result<Self, Self::Error>> + Send;
+}
+
 /// What a received `T` shows before its check, for a receiver to decide
 /// whether to check it at all: the sender it names, say, or its timestamp.
 /// The claims are the type's choice, made once, as its check is; they are
@@ -125,6 +178,19 @@ impl<T> Untrusted<T> {
         // SAFETY: `Untrusted<T>` is `repr(transparent)` over `T`, so the box
         // holds a valid `T` with `T`'s layout, allocated as a `T` would be.
         Ok(unsafe { Box::from_raw(Box::into_raw(self).cast::<T>()) })
+    }
+
+    /// The value, if it passes `T`'s async check in `ctx`. If the future is
+    /// dropped, tasks that the check spawned may still run and hold the value,
+    /// unless the check aborts them.
+    pub fn validate_async<'a>(
+        self,
+        ctx: &'a T::Context<'a>,
+    ) -> impl Future<Output = Result<T, T::Error>> + Send
+    where
+        T: ValidateAsync,
+    {
+        self.0.validate_async(ctx)
     }
 
     /// What the value claims, unchecked (see [`Claims`]).

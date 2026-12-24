@@ -270,8 +270,9 @@ conversion from a borrowed array. It still decodes in place, as `&NAME`.
 checked before it is used, such as a request signed by its sender. The type
 is derived with `#[xdr(untrusted)]`, so `T` itself has no `ReadXDR`: only
 `xdrs::Untrusted<T>` decodes, and the `T` comes out of it through
-`Untrusted::validate`, with the type's one `xdrs::Validate` impl. The orphan
-rule puts that impl in the crate that includes the generated module. The impl
+`Untrusted::validate`, with the type's one `xdrs::Validate` impl, or through
+`Untrusted::validate_async` and `xdrs::ValidateAsync` if the check awaits.
+The orphan rule puts that impl in the crate that includes the generated module. The impl
 also says what the receiver supplies (its `Context`, often a trait object the
 receiver implements), and an `xdrs::Claims` impl what the value shows before
 the check. It still encodes as before, and so does `Untrusted<T>`, which can
