@@ -668,9 +668,8 @@ impl Drop for ConnectingSlot<'_> {
 /// Dynamic connection pool with min-pending load balancing.
 ///
 /// Opens connections lazily up to `max_connections`. Each call is routed
-/// to the connection with the fewest pending requests, preferring those whose
-/// socket is not full. Idle connections are evicted after `idle_ttl`, along
-/// with any fire-and-forget calls still queued on them.
+/// to the connection with the fewest pending requests. Idle connections
+/// are evicted after `idle_ttl`.
 ///
 /// Use [`DynamicPool::start_evictor`] to spawn the background eviction
 /// task. Without it, idle connections are never reaped.
@@ -765,8 +764,7 @@ impl DynamicPool {
         open + self.connecting.load(Ordering::SeqCst) < self.max_connections
     }
 
-    /// Select the least loaded connection, or open one if each has requests
-    /// pending or a full socket.
+    /// Select or create a connection with the fewest pending requests.
     #[expect(
         clippy::significant_drop_tightening,
         reason = "`connections` stays locked until the new slot is reserved, or two \
@@ -795,16 +793,10 @@ impl DynamicPool {
                 let has_room = || self.has_room(open);
                 let least_loaded = conns
                     .iter_mut()
-                    .map(|conn| {
-                        let handle = &conn.handle;
-                        (
-                            (handle.writer.is_blocked(), handle.num_pending_requests()),
-                            conn,
-                        )
-                    })
-                    .min_by_key(|&(load, _)| load);
+                    .map(|conn| (conn.handle.num_pending_requests(), conn))
+                    .min_by_key(|&(pending, _)| pending);
                 match least_loaded {
-                    Some((load, conn)) if load == (false, 0) || !has_room() => {
+                    Some((pending, conn)) if pending == 0 || !has_room() => {
                         conn.last_used = Instant::now();
                         return Ok(conn.handle.clone());
                     }
@@ -3504,7 +3496,13 @@ mod tests {
             .await
             .unwrap();
 
-        // Nobody waits for the reply, so the call is not pending.
+        // Poll until the reply arrives and pending count drops to 0.
+        for _ in 0..20 {
+            if pool.pending_count().await == 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         assert_eq!(pool.pending_count().await, 0);
 
         // Normal send_call should still work afterwards.

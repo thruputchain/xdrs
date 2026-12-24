@@ -169,8 +169,6 @@ pub(crate) struct Writer {
     sock: tokio::net::tcp::OwnedWriteHalf,
     state: StdMutex<WriteState>,
     output_admission_threshold_bytes: usize,
-    /// The socket is full, and a flusher waits for it.
-    blocked: AtomicBool,
     #[cfg(test)]
     write_calls: AtomicUsize,
     #[cfg(test)]
@@ -203,7 +201,6 @@ impl Writer {
             state: StdMutex::new(WriteState::default()),
             output_admission_threshold_bytes: output_admission_threshold_bytes
                 .unwrap_or(usize::MAX),
-            blocked: AtomicBool::new(false),
             #[cfg(test)]
             write_calls: AtomicUsize::new(0),
             #[cfg(test)]
@@ -217,11 +214,6 @@ impl Writer {
             self.drain();
         }
         Ok(())
-    }
-
-    /// Whether the socket is full, so that a new record would have to wait.
-    pub(crate) fn is_blocked(&self) -> bool {
-        self.blocked.load(Ordering::Relaxed)
     }
 
     /// `dwrite`: batch replies while the reader processes buffered input.
@@ -410,7 +402,6 @@ impl Writer {
                     state.batch = batch;
                     state.batch_off = off;
                     state.spent = spent;
-                    self.blocked.store(true, Ordering::Relaxed);
                     return Drain::WouldBlock;
                 }
             }
@@ -427,7 +418,6 @@ impl Writer {
                 state.batch = batch;
                 state.spent = spent;
                 state.draining = false;
-                self.blocked.store(false, Ordering::Relaxed);
                 return Drain::Done;
             }
             std::mem::swap(&mut batch, &mut state.queue);
@@ -895,6 +885,9 @@ pub struct ConnectionHandle {
     pending_count: AtomicUsize,
     /// Fire-and-forget calls made so far, which numbers their xids.
     fire_and_forget_count: AtomicU32,
+    /// Fire-and-forget calls whose replies have not come. Apart from
+    /// `pending_count`, so that a peer's made-up replies cannot lower that.
+    unanswered: AtomicUsize,
     /// Pool selection only needs the shutdown flag, not the callback map lock.
     poisoned: AtomicBool,
     // Cold — accessed rarely:
@@ -925,6 +918,7 @@ impl ConnectionHandle {
             writer,
             pending_count: AtomicUsize::new(0),
             fire_and_forget_count: AtomicU32::new(0),
+            unanswered: AtomicUsize::new(0),
             poisoned: AtomicBool::new(false),
             connection_span: span,
             max_message_size: config.max_message_size,
@@ -942,6 +936,7 @@ impl ConnectionHandle {
         // Fail all pending requests. Wakes callers parked in poll_fn,
         // which will see the entry removed and return Err(SystemError).
         poison_calls(&self.connection_state);
+        self.unanswered.store(0, Ordering::Relaxed);
 
         self.writer.close();
         let mut shutdown = ConnectionShutdown {
@@ -1081,6 +1076,7 @@ impl ConnectionHandle {
     /// fire-and-forget call is discarded.
     pub(crate) fn deliver_reply(&self, xid: u32, reply: Result<&[u8], RpcError>) {
         if xid & FIRE_AND_FORGET_XID != 0 {
+            self.settle_fire_and_forget();
             if let Err(error) = reply {
                 tracing::debug!(xid, %error, "the peer failed a fire-and-forget call");
             }
@@ -1121,7 +1117,10 @@ impl ConnectionHandle {
         let msg = self.frame_call_or_warn(call, xid, progvers, proc)?;
 
         async {
+            // Counted first: the reply may come before `send_call` returns.
+            self.unanswered.fetch_add(1, Ordering::Relaxed);
             self.writer.send_call(msg).map_err(|e| {
+                self.settle_fire_and_forget();
                 tracing::debug!(?e, "call refused by the connection writer");
                 if e.kind() != io::ErrorKind::WouldBlock {
                     let _shutdown = self.begin_poison();
@@ -1131,6 +1130,14 @@ impl ConnectionHandle {
         }
         .instrument(span)
         .await
+    }
+
+    /// Count one fire-and-forget call as answered. The peer decides how many
+    /// replies it sends, so there may be none left to count.
+    fn settle_fire_and_forget(&self) {
+        let _ = self
+            .unanswered
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
     }
 
     fn frame_call_or_warn(
@@ -1159,13 +1166,14 @@ impl ConnectionHandle {
         self.poisoned.load(Ordering::Relaxed)
     }
 
-    /// Returns the number of pending (in-flight) requests, not counting
-    /// fire-and-forget calls.
+    /// Returns the number of pending (in-flight) requests.
     ///
-    /// Lock-free — reads an atomic counter instead of acquiring the
+    /// Lock-free — reads atomic counters instead of acquiring the
     /// connection state mutex. Used by DynamicPool for load balancing.
     pub fn num_pending_requests(&self) -> usize {
-        self.pending_count.load(Ordering::Relaxed)
+        self.pending_count
+            .load(Ordering::Relaxed)
+            .saturating_add(self.unanswered.load(Ordering::Relaxed))
     }
 }
 
@@ -2071,7 +2079,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        assert_eq!(handle.num_pending_requests(), 1);
+        assert_eq!(handle.num_pending_requests(), 3);
         assert_eq!(lock(&handle.connection_state).pending_requests.len(), 1);
 
         assert_eq!(peer_xid(&mut peer).await, Some(0));
@@ -2080,6 +2088,9 @@ mod tests {
 
         handle.deliver_reply(u32::MAX, Ok(b"ignored"));
         handle.deliver_reply(FIRE_AND_FORGET_XID, Err(RpcError::SystemError));
+        assert_eq!(handle.num_pending_requests(), 1);
+        // A reply too many does not count against the waiting call.
+        handle.deliver_reply(FIRE_AND_FORGET_XID, Ok(b"ignored"));
         assert_eq!(handle.num_pending_requests(), 1);
         handle.deliver_reply(0, Ok(b"answer"));
         assert_eq!(call.await.unwrap(), b"answer");
