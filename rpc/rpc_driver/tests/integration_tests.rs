@@ -1104,4 +1104,118 @@ mod tests {
             .unwrap();
         assert_eq!(&*resp, b""); // CountingService returns empty vec
     }
+
+    /// A peer that takes calls and never reads or answers them.
+    async fn silent_peer() -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut streams = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                streams.push(stream);
+            }
+        });
+        addr
+    }
+
+    /// An output limit bounds what a peer that never reads makes its caller
+    /// hold.
+    #[tokio::test]
+    async fn test_fire_and_forget_to_a_silent_peer_is_bounded() {
+        let addr = silent_peer().await;
+        let config =
+            ConnectionConfig::default().with_output_admission_threshold_bytes(Some(16 << 20));
+        let client = connect_client_with_config(&addr, config).await.unwrap();
+        let data = vec![0; 1 << 20];
+        let mut sent = 0;
+        for _ in 0..256 {
+            if client
+                .send_fire_and_forget(ProgVers::new(1, 1), 1, call_with(&data))
+                .await
+                .is_ok()
+            {
+                sent += 1;
+            }
+        }
+        // What is queued, and what the kernel's socket buffers hold.
+        assert!((8..128).contains(&sent), "{sent} MiB accepted");
+        assert!(!client.is_poisoned());
+        assert_eq!(client.num_pending_requests(), sent);
+    }
+
+    /// Every connection fills up before the pool refuses a fire-and-forget
+    /// call.
+    #[tokio::test]
+    async fn test_dynamic_pool_spreads_fire_and_forget_calls() {
+        const MIB: usize = 1 << 20;
+        let config =
+            ConnectionConfig::default().with_output_admission_threshold_bytes(Some(16 * MIB));
+        let pool = thruput_rpc_driver::pool::DynamicPool::new(
+            silent_peer().await,
+            2,
+            std::time::Duration::from_secs(60),
+            Some(config),
+        );
+        let data = vec![0; MIB];
+        for _ in 0..26 {
+            pool.send_fire_and_forget(ProgVers::new(1, 1), 1, call_with(&data))
+                .await
+                .unwrap();
+        }
+        assert_eq!(pool.active_connections().await, 2);
+    }
+
+    /// Announces each call, and again once it has slept through several idle
+    /// periods of the pool below.
+    struct SlowService(tokio::sync::mpsc::UnboundedSender<&'static str>);
+
+    #[async_trait]
+    impl RpcHandler for SlowService {
+        fn prog_vers(&self) -> ProgVers {
+            ProgVers::new(1, 1)
+        }
+
+        async fn dispatch(&self, _: u32, _: &[u8]) -> Result<Vec<u8>, RpcError> {
+            self.0.send("started").unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            self.0.send("finished").unwrap();
+            Ok(Vec::new())
+        }
+    }
+
+    /// Closing a connection cancels the handlers running for it, so a pool
+    /// keeps one with an unanswered fire-and-forget call.
+    #[tokio::test]
+    async fn test_dynamic_pool_eviction_spares_a_running_fire_and_forget_call() {
+        let (events, mut seen) = tokio::sync::mpsc::unbounded_channel();
+        let mut services = ServiceMap::new();
+        services.add_service(Box::new(SlowService(events)));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = RpcServer::new(listener, services).spawn();
+
+        let idle_ttl = std::time::Duration::from_millis(50);
+        let pool = Arc::new(thruput_rpc_driver::pool::DynamicPool::new(
+            addr, 1, idle_ttl, None,
+        ));
+        pool.send_fire_and_forget(ProgVers::new(1, 1), 1, call_with(b"slow"))
+            .await
+            .unwrap();
+        assert_eq!(seen.recv().await, Some("started"));
+        pool.start_evictor();
+
+        let wait = std::time::Duration::from_secs(5);
+        let next = tokio::time::timeout(wait, seen.recv()).await;
+        assert_eq!(next.unwrap(), Some("finished"));
+
+        // Answered, the call no longer keeps the connection.
+        tokio::time::timeout(wait, async {
+            while pool.active_connections().await > 0 {
+                tokio::time::sleep(idle_ttl).await;
+            }
+        })
+        .await
+        .unwrap();
+        server.abort();
+    }
 }

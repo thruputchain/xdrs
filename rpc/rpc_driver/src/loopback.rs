@@ -349,7 +349,7 @@ impl LoopbackSender {
             return;
         };
         let calls = &self.end().state;
-        // `None`: the call was dropped while its handler finished.
+        // False: the call was dropped while its handler finished.
         let _ = match result {
             Ok(reply) => deliver_reply(calls, xid, Ok(&reply)),
             Err(error) => deliver_reply(calls, xid, Err(crate::rpc_error::as_received(error))),
