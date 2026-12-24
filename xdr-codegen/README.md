@@ -247,6 +247,7 @@ them from the output, along with any comment line that held only markers.
 | `#[rust(private_inner)]` | newtype | Keep the wrapped value to the crate: no `From`, `Deref` or `DerefMut`, and `new` and `into_inner` are `pub(crate)`. See below. |
 | `#[rust(untrusted)]` | struct, union | Decode only as `xdrs::Untrusted<T>`, which yields the value through `Validate`. See below. |
 | `#[rust(untrusted)]` | field, arm or typedef of a struct or union type | Hold the type as `xdrs::Untrusted<T>`, as a field of an untrusted type must. See below. |
+| `#[rust(signed)]` | one field of an untrusted struct | Give the struct's check the bytes the field was received as. See below. |
 | `#[doc(hidden)]` | anywhere | Emit `#[doc(hidden)]` after the comment |
 
 `--recursive_type T` boxes `T` everywhere, as `#[rust(box_ptr)]` does for
@@ -319,6 +320,31 @@ declaration wraps its element the same way.
 - The check covers XDR only. Under the `serde` feature a marked type still
   derives `Deserialize`, so JSON decodes it unchecked: JSON is for a node's
   own files, not for messages from peers.
+
+A signature check needs the encoding of the signed value. `#[rust(signed)]`
+on the field that holds it gives the check the bytes as they arrived, so it
+does not encode the value again:
+
+```c
+// #[rust(untrusted)]
+struct DogwoodDeliveryEnvelope {
+  Signature signature;
+  DogwoodDelivery delivery; // #[rust(signed)]
+};
+```
+
+The check is then an `xdrs::ValidateSigned` impl. The handler of a procedure
+whose only argument is the struct takes `xdrs::Received<T>`: the call's own
+buffer, not yet decoded, taken from the transport without a copy. The handler
+can queue it, and whichever task calls `Received::validate` decodes and checks
+it there. Until then nothing of it can be read. The generated code names the
+type `xdrs::Argument<T>`, which for any other `T` is `xdrs::Decoded<T>`.
+
+- The handler replies before the bytes are decoded, so a sender of malformed
+  bytes gets no `GARBAGE_ARGS` from such a procedure.
+- Anywhere else, such as in a reply, beside a second argument or behind a
+  typedef marked `#[rust(untrusted)]`, the type is `Untrusted<T>` as before,
+  and its check there is `xdrs::Validate`.
 
 ## The generated Rust
 

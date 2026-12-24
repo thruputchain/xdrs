@@ -41,6 +41,9 @@ pub(crate) struct Markers {
     /// `#[rust(untrusted)]` on a struct or union: only `Untrusted<Self>`
     /// decodes, which is what procedures that decode it take or return.
     pub(crate) untrusted: bool,
+    /// `#[rust(signed)]` on a field of an untrusted struct: the struct's
+    /// check gets the bytes the field was received as.
+    pub(crate) signed: bool,
 }
 
 /// Sets the flag for a marker.
@@ -58,6 +61,7 @@ const MARKERS: &[(&str, SetMarker)] = &[
     ("#[rust(private_inner)]", |m| m.private_inner = true),
     ("#[doc(hidden)]", |m| m.doc_hidden = true),
     (super::UNTRUSTED_MARKER, |m| m.untrusted = true),
+    ("#[rust(signed)]", |m| m.signed = true),
 ];
 
 /// A comment, as the generated code shows it.

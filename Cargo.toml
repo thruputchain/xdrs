@@ -214,6 +214,10 @@ name = "untrusted"
 required-features = ["alloc", "derive"]
 
 [[test]]
+name = "received"
+required-features = ["alloc", "derive"]
+
+[[test]]
 name = "structs"
 required-features = ["alloc", "derive"]
 

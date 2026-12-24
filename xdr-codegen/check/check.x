@@ -312,6 +312,15 @@ default:
   void;
 };
 
+// A delivery signed by its source, which a handler takes as it arrived and
+// checks in another task.
+// #[rust(untrusted)]
+struct SignedDelivery {
+  opaque signature[4];
+  Tx tx; // #[rust(signed)]
+  unsigned int hops;
+};
+
 program signed {
   version signed_v1 {
     Ruling submit_signed(SignedRequest, unsigned int) = 1;
@@ -321,5 +330,8 @@ program signed {
     unsigned int count_valid(SignedBatch, SignedRequests, Relayed) = 3;
     // Sends the request back as it came, unchecked.
     SignedAlias echo_signed(SignedAlias) = 4;
+    void deliver(SignedDelivery) = 5;
+    // With another argument, the call's bytes are not the delivery's alone.
+    void deliver_to(SignedDelivery, unsigned int) = 6;
   } = 1;
 } = 0x20000004;

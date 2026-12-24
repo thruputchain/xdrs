@@ -53,6 +53,7 @@
 //! # });
 //! ```
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
@@ -317,11 +318,12 @@ impl LoopbackSender {
         proc: u32,
         call: &CallBuf,
     ) -> Result<Vec<u8>, RpcError> {
+        let mut payload = Cow::Borrowed(call.payload());
         let handler = with_peer(
             self.peer(),
             self.end()
                 .services
-                .dispatch(2, progvers, proc, call.payload()),
+                .dispatch(2, progvers, proc, &mut payload),
         );
         match CatchUnwind(GuardDrop(Some(Box::pin(handler)))).await {
             Ok(result) => result,

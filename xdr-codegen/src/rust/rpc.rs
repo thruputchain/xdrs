@@ -14,7 +14,9 @@
 //!
 //! A non-scalar value that a side decodes, a handler's argument or a
 //! client's result, is typed `xdrs::Decoded<T>`, which is `xdrs::Untrusted<T>`
-//! for a type derived with `#[xdr(untrusted)]` and `T` for any other.
+//! for a type derived with `#[xdr(untrusted)]` and `T` for any other. A
+//! handler's sole argument is typed `xdrs::Argument<T>`, which is
+//! `xdrs::Received<T>`, the call's own bytes, if `T` has a signed field.
 
 use std::collections::HashSet;
 
@@ -85,12 +87,19 @@ impl Gen<'_> {
             // `xdrs::Decoded<T>`: `T`, or `Untrusted<T>` for a type derived with
             // `#[xdr(untrusted)]`, in whichever file it is defined. Where a
             // side encodes, it takes anything that encodes like `T`.
-            let server_args: Vec<TokenStream> = proc
-                .args
-                .iter()
-                .zip(&args)
-                .map(|(t, rust)| decoded(t, rust))
-                .collect();
+            let sole = match (proc.args.as_slice(), args.as_slice()) {
+                ([t], [rust]) if !is_scalar(t) => Some(quote! { xdrs::Argument<#rust> }),
+                _ => None,
+            };
+            let server_args: Vec<TokenStream> = match &sole {
+                Some(sole) => vec![sole.clone()],
+                None => proc
+                    .args
+                    .iter()
+                    .zip(&args)
+                    .map(|(t, rust)| decoded(t, rust))
+                    .collect(),
+            };
             let client_result = match &proc.result {
                 Some(t) => decoded(t, &result),
                 None => result.clone(),
@@ -101,6 +110,7 @@ impl Gen<'_> {
             self.no_private_inner(&proc_comment, proc.name.span);
             self.no_untrusted(&proc_comment, proc.name.span);
             self.reject_no_clone(&proc_comment, proc.name.span);
+            self.no_signed(&proc_comment, proc.name.span);
             let doc = proc_comment.attrs();
 
             trait_fns.push(quote! {
@@ -113,11 +123,15 @@ impl Gen<'_> {
 
             // Names the procedure, as x23c does, for readers of the output.
             let label = comment::plain(&[pname]);
+            let read_args = if sole.is_some() {
+                quote! { (xdrs::read_argument(call).map_err(|_| #api::RpcError::GarbageArguments)?,) }
+            } else {
+                quote! { xdrs::txs::decode(call).map_err(|_| #api::RpcError::GarbageArguments)? }
+            };
             dispatch_arms.push(quote! {
                 #label
                 #number => {
-                    let args: (#(#server_args,)*) = xdrs::txs::decode(data)
-                        .map_err(|_| #api::RpcError::GarbageArguments)?;
+                    let args: (#(#server_args,)*) = #read_args;
                     let res = self.inner.#name(#(args.#indices),*).await
                         .map_err(|_| #api::RpcError::SystemError)?;
                     xdrs::txs::encode(&res).map_err(|_| #api::RpcError::SystemError)
@@ -199,10 +213,21 @@ impl Gen<'_> {
                     #api::ProgVers::new(#prog_value, #vers_value)
                 }
                 async fn dispatch(&self, proc: u32, data: &[u8]) -> Result<Vec<u8>, #api::RpcError> {
-                    match proc {
-                        #(#dispatch_arms)*
-                        _ => Err(#api::RpcError::InvalidProcedure),
-                    }
+                    self.dispatch_call(proc, &mut ::std::borrow::Cow::Borrowed(data)).await
+                }
+                fn dispatch_call<'a>(
+                    &'a self,
+                    proc: u32,
+                    call: &'a mut ::std::borrow::Cow<'_, [u8]>,
+                ) -> ::core::pin::Pin<Box<
+                    dyn ::core::future::Future<Output = Result<Vec<u8>, #api::RpcError>> + Send + 'a,
+                >> {
+                    Box::pin(async move {
+                        match proc {
+                            #(#dispatch_arms)*
+                            _ => Err(#api::RpcError::InvalidProcedure),
+                        }
+                    })
                 }
             }
         });

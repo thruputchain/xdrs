@@ -1178,7 +1178,7 @@ pub trait check_check_v1: Send + Sync {
     > + Send;
     fn verify(
         &self,
-        arg0: xdrs::Decoded<Hash>,
+        arg0: xdrs::Argument<Hash>,
     ) -> impl ::core::future::Future<
         Output = Result<impl xdrs::EncodesAs<bool>, ::thruput_rpc_api::ProgramError>,
     > + Send;
@@ -1189,7 +1189,7 @@ pub trait check_check_v1: Send + Sync {
     > + Send;
     fn scale(
         &self,
-        arg0: xdrs::Decoded<T>,
+        arg0: xdrs::Argument<T>,
     ) -> impl ::core::future::Future<
         Output = Result<impl xdrs::EncodesAs<T>, ::thruput_rpc_api::ProgramError>,
     > + Send;
@@ -1224,107 +1224,126 @@ for check_check_v1_Dispatcher<__Handler> {
         proc: u32,
         data: &[u8],
     ) -> Result<Vec<u8>, ::thruput_rpc_api::RpcError> {
-        match proc {
-            // ping
-            0 => {
-                let args: () = xdrs::txs::decode(data)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .ping()
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+        self.dispatch_call(proc, &mut ::std::borrow::Cow::Borrowed(data)).await
+    }
+    fn dispatch_call<'a>(
+        &'a self,
+        proc: u32,
+        call: &'a mut ::std::borrow::Cow<'_, [u8]>,
+    ) -> ::core::pin::Pin<
+        Box<
+            dyn ::core::future::Future<
+                Output = Result<Vec<u8>, ::thruput_rpc_api::RpcError>,
+            > + Send + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            match proc {
+                // ping
+                0 => {
+                    let args: () = xdrs::txs::decode(call)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                    let res = self
+                        .inner
+                        .ping()
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // add
+                1 => {
+                    let args: (i32, u64) = xdrs::txs::decode(call)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                    let res = self
+                        .inner
+                        .add(args.0, args.1)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // submit
+                2 => {
+                    let args: (xdrs::Decoded<TxBatch>, bool) = xdrs::txs::decode(call)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                    let res = self
+                        .inner
+                        .submit(args.0, args.1)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // credit
+                3 => {
+                    let args: (xdrs::Decoded<Amount>, xdrs::Decoded<Tx>) = xdrs::txs::decode(
+                            call,
+                        )
+                        .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                    let res = self
+                        .inner
+                        .credit(args.0, args.1)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // verify
+                4 => {
+                    let args: (xdrs::Argument<Hash>,) = (
+                        xdrs::read_argument(call)
+                            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?,
+                    );
+                    let res = self
+                        .inner
+                        .verify(args.0)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // pending
+                5 => {
+                    let args: () = xdrs::txs::decode(call)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                    let res = self
+                        .inner
+                        .pending()
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // scale
+                6 => {
+                    let args: (xdrs::Argument<T>,) = (
+                        xdrs::read_argument(call)
+                            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?,
+                    );
+                    let res = self
+                        .inner
+                        .scale(args.0)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // ratio
+                7 => {
+                    let args: (f32, xdrs::Decoded<Reading>) = xdrs::txs::decode(call)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                    let res = self
+                        .inner
+                        .ratio(args.0, args.1)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                _ => Err(::thruput_rpc_api::RpcError::InvalidProcedure),
             }
-            // add
-            1 => {
-                let args: (i32, u64) = xdrs::txs::decode(data)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .add(args.0, args.1)
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
-            }
-            // submit
-            2 => {
-                let args: (xdrs::Decoded<TxBatch>, bool) = xdrs::txs::decode(data)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .submit(args.0, args.1)
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
-            }
-            // credit
-            3 => {
-                let args: (xdrs::Decoded<Amount>, xdrs::Decoded<Tx>) = xdrs::txs::decode(
-                        data,
-                    )
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .credit(args.0, args.1)
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
-            }
-            // verify
-            4 => {
-                let args: (xdrs::Decoded<Hash>,) = xdrs::txs::decode(data)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .verify(args.0)
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
-            }
-            // pending
-            5 => {
-                let args: () = xdrs::txs::decode(data)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .pending()
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
-            }
-            // scale
-            6 => {
-                let args: (xdrs::Decoded<T>,) = xdrs::txs::decode(data)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .scale(args.0)
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
-            }
-            // ratio
-            7 => {
-                let args: (f32, xdrs::Decoded<Reading>) = xdrs::txs::decode(data)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .ratio(args.0, args.1)
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
-            }
-            _ => Err(::thruput_rpc_api::RpcError::InvalidProcedure),
-        }
+        })
     }
 }
 
@@ -1709,6 +1728,28 @@ impl Relayed {
     }
 }
 
+// A delivery signed by its source, which a handler takes as it arrived and
+// checks in another task.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[xdr(untrusted)]
+#[derive(XDR)]
+#[derive(schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(C)]
+pub struct SignedDelivery {
+    #[cfg_attr(feature = "serde", serde(with = "xdr_common::serde_hex"))]
+    #[schemars(
+        with = "String",
+        length(equal = 2*(4 as usize)),
+        extend("contentEncoding" = "hex", "contentMediaType" = "application/binary")
+    )]
+    pub signature: [u8; 4],
+    #[xdr(signed)]
+    pub tx: Tx,
+    pub hops: u32,
+}
+
 /// Each handler replies with anything that encodes like the reply type.
 /// Implementations can be plain `async fn`s returning a concrete reply type
 /// under `#[allow(refining_impl_trait)]`.
@@ -1724,7 +1765,7 @@ pub trait signed_signed_v1: Send + Sync {
     // ForeignSigned is untrusted, but defined outside this file.
     fn check_foreign(
         &self,
-        arg0: xdrs::Decoded<ForeignSigned>,
+        arg0: xdrs::Argument<ForeignSigned>,
     ) -> impl ::core::future::Future<
         Output = Result<impl xdrs::EncodesAs<bool>, ::thruput_rpc_api::ProgramError>,
     > + Send;
@@ -1740,12 +1781,26 @@ pub trait signed_signed_v1: Send + Sync {
     // Sends the request back as it came, unchecked.
     fn echo_signed(
         &self,
-        arg0: xdrs::Decoded<SignedAlias>,
+        arg0: xdrs::Argument<SignedAlias>,
     ) -> impl ::core::future::Future<
         Output = Result<
             impl xdrs::EncodesAs<SignedAlias>,
             ::thruput_rpc_api::ProgramError,
         >,
+    > + Send;
+    fn deliver(
+        &self,
+        arg0: xdrs::Argument<SignedDelivery>,
+    ) -> impl ::core::future::Future<
+        Output = Result<impl xdrs::EncodesAs<()>, ::thruput_rpc_api::ProgramError>,
+    > + Send;
+    // With another argument, the call's bytes are not the delivery's alone.
+    fn deliver_to(
+        &self,
+        arg0: xdrs::Decoded<SignedDelivery>,
+        arg1: u32,
+    ) -> impl ::core::future::Future<
+        Output = Result<impl xdrs::EncodesAs<()>, ::thruput_rpc_api::ProgramError>,
     > + Send;
 }
 
@@ -1771,61 +1826,110 @@ for signed_signed_v1_Dispatcher<__Handler> {
         proc: u32,
         data: &[u8],
     ) -> Result<Vec<u8>, ::thruput_rpc_api::RpcError> {
-        match proc {
-            // submit_signed
-            1 => {
-                let args: (xdrs::Decoded<SignedRequest>, u32) = xdrs::txs::decode(data)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .submit_signed(args.0, args.1)
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+        self.dispatch_call(proc, &mut ::std::borrow::Cow::Borrowed(data)).await
+    }
+    fn dispatch_call<'a>(
+        &'a self,
+        proc: u32,
+        call: &'a mut ::std::borrow::Cow<'_, [u8]>,
+    ) -> ::core::pin::Pin<
+        Box<
+            dyn ::core::future::Future<
+                Output = Result<Vec<u8>, ::thruput_rpc_api::RpcError>,
+            > + Send + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            match proc {
+                // submit_signed
+                1 => {
+                    let args: (xdrs::Decoded<SignedRequest>, u32) = xdrs::txs::decode(
+                            call,
+                        )
+                        .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                    let res = self
+                        .inner
+                        .submit_signed(args.0, args.1)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // check_foreign
+                2 => {
+                    let args: (xdrs::Argument<ForeignSigned>,) = (
+                        xdrs::read_argument(call)
+                            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?,
+                    );
+                    let res = self
+                        .inner
+                        .check_foreign(args.0)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // count_valid
+                3 => {
+                    let args: (
+                        xdrs::Decoded<SignedBatch>,
+                        xdrs::Decoded<SignedRequests>,
+                        xdrs::Decoded<Relayed>,
+                    ) = xdrs::txs::decode(call)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                    let res = self
+                        .inner
+                        .count_valid(args.0, args.1, args.2)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // echo_signed
+                4 => {
+                    let args: (xdrs::Argument<SignedAlias>,) = (
+                        xdrs::read_argument(call)
+                            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?,
+                    );
+                    let res = self
+                        .inner
+                        .echo_signed(args.0)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // deliver
+                5 => {
+                    let args: (xdrs::Argument<SignedDelivery>,) = (
+                        xdrs::read_argument(call)
+                            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?,
+                    );
+                    let res = self
+                        .inner
+                        .deliver(args.0)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                // deliver_to
+                6 => {
+                    let args: (xdrs::Decoded<SignedDelivery>, u32) = xdrs::txs::decode(
+                            call,
+                        )
+                        .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+                    let res = self
+                        .inner
+                        .deliver_to(args.0, args.1)
+                        .await
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
+                    xdrs::txs::encode(&res)
+                        .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
+                }
+                _ => Err(::thruput_rpc_api::RpcError::InvalidProcedure),
             }
-            // check_foreign
-            2 => {
-                let args: (xdrs::Decoded<ForeignSigned>,) = xdrs::txs::decode(data)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .check_foreign(args.0)
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
-            }
-            // count_valid
-            3 => {
-                let args: (
-                    xdrs::Decoded<SignedBatch>,
-                    xdrs::Decoded<SignedRequests>,
-                    xdrs::Decoded<Relayed>,
-                ) = xdrs::txs::decode(data)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .count_valid(args.0, args.1, args.2)
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
-            }
-            // echo_signed
-            4 => {
-                let args: (xdrs::Decoded<SignedAlias>,) = xdrs::txs::decode(data)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-                let res = self
-                    .inner
-                    .echo_signed(args.0)
-                    .await
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?;
-                xdrs::txs::encode(&res)
-                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)
-            }
-            _ => Err(::thruput_rpc_api::RpcError::InvalidProcedure),
-        }
+        })
     }
 }
 
@@ -1969,6 +2073,71 @@ impl signed_signed_v1_Client {
             Ok(())
         };
         unsafe { self.handle.send_call_decoded(Self::prog_vers(), 4, call, &mut decode) }
+            .await?;
+        out.ok_or(::thruput_rpc_api::RpcError::SystemError)
+    }
+    // SAFETY: the call future is awaited within this method, so it lives in
+    // this method's future along with `out` and `decode`. Once that is
+    // polled it is pinned, so neither can be freed without the call future
+    // being dropped first. Decoding never blocks.
+    pub async fn deliver(
+        &self,
+        arg0: &(impl xdrs::EncodesAs<SignedDelivery> + ?Sized),
+    ) -> Result<(), ::thruput_rpc_api::RpcError> {
+        let mut call = self.handle.call_buf();
+        call.append_with(|buf| {
+                let mut w = xdrs::txs::buf_writer::BufWriter::from(
+                    ::core::mem::take(buf),
+                );
+                let r = xdrs::write_xdr(&(arg0), &mut w);
+                *buf = w.into();
+                r
+            })
+            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+        let mut out = ::core::option::Option::None;
+        let mut decode = |
+            reply: &[u8],
+        | -> ::core::result::Result<(), ::thruput_rpc_api::RpcError> {
+            out = ::core::option::Option::Some(
+                xdrs::txs::decode(reply)
+                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?,
+            );
+            Ok(())
+        };
+        unsafe { self.handle.send_call_decoded(Self::prog_vers(), 5, call, &mut decode) }
+            .await?;
+        out.ok_or(::thruput_rpc_api::RpcError::SystemError)
+    }
+    // SAFETY: the call future is awaited within this method, so it lives in
+    // this method's future along with `out` and `decode`. Once that is
+    // polled it is pinned, so neither can be freed without the call future
+    // being dropped first. Decoding never blocks.
+    pub async fn deliver_to(
+        &self,
+        arg0: &(impl xdrs::EncodesAs<SignedDelivery> + ?Sized),
+        arg1: u32,
+    ) -> Result<(), ::thruput_rpc_api::RpcError> {
+        let mut call = self.handle.call_buf();
+        call.append_with(|buf| {
+                let mut w = xdrs::txs::buf_writer::BufWriter::from(
+                    ::core::mem::take(buf),
+                );
+                let r = xdrs::write_xdr(&(arg0, arg1), &mut w);
+                *buf = w.into();
+                r
+            })
+            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+        let mut out = ::core::option::Option::None;
+        let mut decode = |
+            reply: &[u8],
+        | -> ::core::result::Result<(), ::thruput_rpc_api::RpcError> {
+            out = ::core::option::Option::Some(
+                xdrs::txs::decode(reply)
+                    .map_err(|_| ::thruput_rpc_api::RpcError::SystemError)?,
+            );
+            Ok(())
+        };
+        unsafe { self.handle.send_call_decoded(Self::prog_vers(), 6, call, &mut decode) }
             .await?;
         out.ok_or(::thruput_rpc_api::RpcError::SystemError)
     }

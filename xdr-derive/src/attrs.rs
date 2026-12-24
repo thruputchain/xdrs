@@ -52,6 +52,10 @@ pub(crate) struct FieldAttrs {
     pub into_type: Option<syn::Type>,
     pub from_type: Option<syn::Type>,
     pub via: Option<syn::Type>,
+
+    /// `#[xdr(signed)]`: the field of an untrusted struct whose received
+    /// bytes the struct's check needs.
+    pub signed: bool,
 }
 
 #[derive(Clone, Debug, Default, FromVariant)]
@@ -122,6 +126,10 @@ pub(crate) struct XdrDeriveAttrs {
     // not the XDR definition.
     #[allow(dead_code)]
     pub untrusted: Option<darling::util::Ignored>,
+
+    // The encoding derives' `signed`, for the same reason.
+    #[allow(dead_code)]
+    pub signed: Option<darling::util::Ignored>,
 }
 
 #[derive(Clone, Debug, Default, FromDeriveInput)]
