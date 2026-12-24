@@ -10,9 +10,10 @@
 //!   calls the handler `H: P_V` and encodes its reply.
 //! - `P_V_Client`, with an async method per procedure that encodes the
 //!   arguments, sends the call and decodes the reply. Scalar arguments go
-//!   by value; others are borrowed as anything that encodes like them. A
-//!   procedure `f` that returns void also gets `f_fire_and_forget`, which
-//!   returns once the sender has taken the call and drops the reply.
+//!   by value; others are borrowed as anything that encodes like them.
+//! - `P_V_FireAndForget`, if the version has procedures that return void: the
+//!   client's `fire_and_forget()`, with a method for each of them that returns
+//!   once the sender has taken the call and drops the reply.
 //!
 //! A non-scalar value that a side decodes, a handler's argument or a
 //! client's result, is typed `xdrs::Decoded<T>`, which is `xdrs::Untrusted<T>`
@@ -46,12 +47,14 @@ impl Gen<'_> {
         let trait_name = format_ident!("{base}");
         let dispatcher = format_ident!("{base}_Dispatcher");
         let client = format_ident!("{base}_Client");
+        let fire_and_forget = format_ident!("{base}_FireAndForget");
         let vers_value = self.value(&version.value);
         let api = quote! { ::thruput_rpc_api };
 
         let mut trait_fns = Vec::new();
         let mut dispatch_arms = Vec::new();
         let mut client_fns = Vec::new();
+        let mut fire_and_forget_fns = Vec::new();
         let mut names = HashSet::new();
         for proc in &version.procs {
             // The client's methods share a scope with its helpers. Renaming
@@ -69,20 +72,6 @@ impl Gen<'_> {
                     format!(
                         "duplicate procedure `{pname}` in version `{}`",
                         version.name.name
-                    ),
-                );
-            }
-            if let Some(base) = pname.strip_suffix(FIRE_AND_FORGET)
-                && version
-                    .procs
-                    .iter()
-                    .any(|p| p.name.name == base && p.result.is_none())
-            {
-                self.error(
-                    proc.name.span,
-                    format!(
-                        "a procedure cannot be named `{pname}` beside the void procedure `{base}`, \
-                         whose client method for calls without a reply has that name"
                     ),
                 );
             }
@@ -188,18 +177,21 @@ impl Gen<'_> {
                 }
             });
             if proc.result.is_none() {
-                let fire_and_forget = format_ident!("{pname}{FIRE_AND_FORGET}");
-                let doc = format!(
-                    " Sends `{pname}` and drops the reply: `Ok` does not mean that it ran."
-                );
-                client_fns.push(quote! {
-                    #[doc = #doc]
-                    pub async fn #fire_and_forget(&self, #(#arg_names: #client_args),*) -> Result<(), #api::RpcError> {
+                fire_and_forget_fns.push(quote! {
+                    pub async fn #name(&self, #(#arg_names: #client_args),*) -> Result<(), #api::RpcError> {
                         #encode_call
-                        self.handle.send_fire_and_forget(Self::prog_vers(), #number, call).await
+                        self.handle.send_fire_and_forget(#client::prog_vers(), #number, call).await
                     }
                 });
             }
+        }
+        if !fire_and_forget_fns.is_empty() {
+            client_fns.push(quote! {
+                /// The void procedures, as calls that drop the reply.
+                pub fn fire_and_forget(&self) -> #fire_and_forget<'_> {
+                    #fire_and_forget { handle: &*self.handle }
+                }
+            });
         }
 
         let doc = comment.attrs();
@@ -267,6 +259,20 @@ impl Gen<'_> {
                 }
             }
         });
+        if !fire_and_forget_fns.is_empty() {
+            self.items.push(quote! {
+                /// Calls that drop the reply: `Ok` does not mean that the procedure ran.
+                #[allow(non_camel_case_types)]
+                pub struct #fire_and_forget<'a> {
+                    handle: &'a dyn #api::RpcSender,
+                }
+            });
+            self.items.push(quote! {
+                impl #fire_and_forget<'_> {
+                    #(#fire_and_forget_fns)*
+                }
+            });
+        }
     }
 }
 
@@ -281,11 +287,7 @@ fn decoded(t: &TypeSpec, rust: &TokenStream) -> TokenStream {
 }
 
 /// The client's own methods, which a procedure's method would duplicate.
-const CLIENT_HELPERS: &[&str] = &["new", "prog_vers"];
-
-/// What follows a void procedure's name in the name of the client method that
-/// does not wait for its reply.
-const FIRE_AND_FORGET: &str = "_fire_and_forget";
+const CLIENT_HELPERS: &[&str] = &["new", "prog_vers", "fire_and_forget"];
 
 /// Whether a client passes an argument of type `t` by value.
 fn is_scalar(t: &TypeSpec) -> bool {

@@ -1388,20 +1388,6 @@ impl check_check_v1_Client {
             .await?;
         out.ok_or(::thruput_rpc_api::RpcError::SystemError)
     }
-    /// Sends `ping` and drops the reply: `Ok` does not mean that it ran.
-    pub async fn ping_fire_and_forget(&self) -> Result<(), ::thruput_rpc_api::RpcError> {
-        let mut call = self.handle.call_buf();
-        call.append_with(|buf| {
-                let mut w = xdrs::txs::buf_writer::BufWriter::from(
-                    ::core::mem::take(buf),
-                );
-                let r = xdrs::write_xdr(&(), &mut w);
-                *buf = w.into();
-                r
-            })
-            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-        self.handle.send_fire_and_forget(Self::prog_vers(), 0, call).await
-    }
     // SAFETY: the call future is awaited within this method, so it lives in
     // this method's future along with `out` and `decode`. Once that is
     // polled it is pinned, so neither can be freed without the call future
@@ -1662,8 +1648,43 @@ impl check_check_v1_Client {
             .await?;
         out.ok_or(::thruput_rpc_api::RpcError::SystemError)
     }
-    /// Sends `report` and drops the reply: `Ok` does not mean that it ran.
-    pub async fn report_fire_and_forget(
+    /// The void procedures, as calls that drop the reply.
+    pub fn fire_and_forget(&self) -> check_check_v1_FireAndForget<'_> {
+        check_check_v1_FireAndForget {
+            handle: &*self.handle,
+        }
+    }
+}
+
+impl From<::std::sync::Arc<dyn ::thruput_rpc_api::RpcSender>> for check_check_v1_Client {
+    fn from(handle: ::std::sync::Arc<dyn ::thruput_rpc_api::RpcSender>) -> Self {
+        Self::new(handle)
+    }
+}
+
+/// Calls that drop the reply: `Ok` does not mean that the procedure ran.
+#[allow(non_camel_case_types)]
+pub struct check_check_v1_FireAndForget<'a> {
+    handle: &'a dyn ::thruput_rpc_api::RpcSender,
+}
+
+impl check_check_v1_FireAndForget<'_> {
+    pub async fn ping(&self) -> Result<(), ::thruput_rpc_api::RpcError> {
+        let mut call = self.handle.call_buf();
+        call.append_with(|buf| {
+                let mut w = xdrs::txs::buf_writer::BufWriter::from(
+                    ::core::mem::take(buf),
+                );
+                let r = xdrs::write_xdr(&(), &mut w);
+                *buf = w.into();
+                r
+            })
+            .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
+        self.handle
+            .send_fire_and_forget(check_check_v1_Client::prog_vers(), 0, call)
+            .await
+    }
+    pub async fn report(
         &self,
         arg0: &(impl xdrs::EncodesAs<Hash> + ?Sized),
         arg1: i32,
@@ -1678,13 +1699,9 @@ impl check_check_v1_Client {
                 r
             })
             .map_err(|_| ::thruput_rpc_api::RpcError::GarbageArguments)?;
-        self.handle.send_fire_and_forget(Self::prog_vers(), 8, call).await
-    }
-}
-
-impl From<::std::sync::Arc<dyn ::thruput_rpc_api::RpcSender>> for check_check_v1_Client {
-    fn from(handle: ::std::sync::Arc<dyn ::thruput_rpc_api::RpcSender>) -> Self {
-        Self::new(handle)
+        self.handle
+            .send_fire_and_forget(check_check_v1_Client::prog_vers(), 8, call)
+            .await
     }
 }
 

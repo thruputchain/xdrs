@@ -661,8 +661,8 @@ mod tests {
         let client = check_check_v1_Client::new(sender.clone());
         let hash = Hash::default();
         block_on(async {
-            client.ping_fire_and_forget().await.unwrap();
-            client.report_fire_and_forget(&hash, -1).await.unwrap();
+            client.fire_and_forget().ping().await.unwrap();
+            client.fire_and_forget().report(&hash, -1).await.unwrap();
         });
         let progvers = dispatcher().prog_vers();
         assert_eq!(

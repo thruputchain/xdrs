@@ -171,11 +171,9 @@ fn rejects() {
          t.x:1:50: error: a procedure cannot be named `prog_vers`, which the Rust client uses\n"
     );
     assert_eq!(
-        error(
-            "program P { version V { void f_fire_and_forget(void) = 0; void f(void) = 1; } = 1; } = 9;\n"
-        ),
-        "t.x:1:30: error: a procedure cannot be named `f_fire_and_forget` beside the void \
-         procedure `f`, whose client method for calls without a reply has that name\n"
+        error("program P { version V { void fire_and_forget(void) = 0; } = 1; } = 9;\n"),
+        "t.x:1:30: error: a procedure cannot be named `fire_and_forget`, which the Rust client \
+         uses\n"
     );
     assert_eq!(
         error("program P { version V { void f(void) = 0; void f(int) = 1; } = 1; } = 9;\n"),
