@@ -274,6 +274,71 @@ fn private_inner_keeps_the_wrapped_value_to_the_crate() {
 }
 
 #[test]
+fn no_clone_leaves_out_clone() {
+    for src in [
+        "// #[rust(no_clone)]\nstruct T { int a; };\n",
+        "// #[rust(no_clone)]\ntypedef struct { int a; } T;\n",
+        "// #[rust(no_clone)]\nunion T switch (int k) { case 1: void; };\n",
+        "typedef Other T; // #[rust(newtype)] #[rust(no_clone)]\n",
+        "typedef opaque T<16>; // #[rust(newtype)] #[rust(no_clone)]\n",
+    ] {
+        let marked = rust(src).unwrap();
+        assert!(!marked.contains("Clone"), "{src}\n{marked}");
+        // Nothing else changes.
+        let unmarked = src
+            .replace("// #[rust(no_clone)]\n", "")
+            .replace(" #[rust(no_clone)]", "");
+        let unmarked = rust(&unmarked).unwrap();
+        assert!(unmarked.contains("derive(Clone, Debug"), "{unmarked}");
+        assert_eq!(
+            marked,
+            unmarked.replace("derive(Clone, Debug", "derive(Debug")
+        );
+    }
+
+    // Inline structs and unions inherit the marker, but an enum stays `Copy`.
+    let code = rust(
+        "// #[rust(no_clone)]\nstruct S {\n  struct { int a; } s;\n  \
+         union switch (int k) { case 1: void; } u;\n  enum { A = 0 } e;\n};\n",
+    )
+    .unwrap();
+    assert_eq!(code.matches("Clone").count(), 1, "{code}");
+    let (_, after) = code.split_once("derive(Clone").unwrap();
+    let (_, name) = after.split_once("pub struct ").unwrap();
+    assert!(name.starts_with("S_e("), "{code}");
+
+    // Anywhere else the marker would be dropped without effect.
+    for (src, at) in [
+        ("typedef int T; // #[rust(no_clone)]\n", "1:13"),
+        (
+            "typedef opaque T[32]; // #[rust(newtype)] #[rust(no_clone)]\n",
+            "1:16",
+        ),
+        ("// #[rust(no_clone)]\nenum E { A = 0 };\n", "2:6"),
+        ("// #[rust(no_clone)]\nconst K = 1;\n", "2:7"),
+        ("struct S { int a; // #[rust(no_clone)]\n};\n", "1:16"),
+        ("enum E { A = 0 // #[rust(no_clone)]\n};\n", "1:10"),
+        (
+            "union U switch (int k) { case 1: int a; // #[rust(no_clone)]\n};\n",
+            "1:34",
+        ),
+        (
+            "program P { version V { void f(void) = 0; // #[rust(no_clone)]\n} = 1; } = 9;\n",
+            "1:30",
+        ),
+    ] {
+        assert_eq!(
+            error(src),
+            format!(
+                "t.x:{at}: error: `#[rust(no_clone)]` goes on a struct, a union, or a typedef \
+                 marked `#[rust(newtype)]` that is not a fixed-length opaque\n"
+            ),
+            "{src}"
+        );
+    }
+}
+
+#[test]
 fn rust_keywords_are_raw() {
     let code = rust("struct S { int type; int match; };\n").unwrap();
     assert!(code.contains("pub r#type: i32"), "{code}");

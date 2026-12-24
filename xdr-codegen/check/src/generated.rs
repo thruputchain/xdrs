@@ -433,6 +433,89 @@ pub struct Reading {
     pub last: Reading_last,
 }
 
+// A type without Clone, and those that hold it.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[derive(XDR)]
+#[derive(schemars::JsonSchema)]
+#[derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(C)]
+pub struct Bulk {
+    pub bytes: BytesM,
+}
+
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[derive(XDR)]
+#[derive(schemars::JsonSchema)]
+#[derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct WrappedBulk {
+    inner: Bulk,
+}
+
+impl From<Bulk> for WrappedBulk {
+    fn from(_inner: Bulk) -> Self {
+        Self { inner: _inner }
+    }
+}
+
+impl WrappedBulk {
+    pub fn into_inner(self) -> Bulk {
+        self.inner
+    }
+    pub const fn new(_inner: Bulk) -> Self {
+        Self { inner: _inner }
+    }
+}
+
+impl Deref for WrappedBulk {
+    type Target = Bulk;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl DerefMut for WrappedBulk {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
+}
+
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[derive(XDR)]
+#[derive(schemars::JsonSchema)]
+#[derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(C)]
+pub struct BulkResult_found {
+    pub parts: VecM<WrappedBulk>,
+}
+
+#[derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[derive(XDR)]
+#[xdr(discriminant = "bool")]
+#[derive(schemars::JsonSchema)]
+#[repr(i32)]
+#[non_exhaustive]
+pub enum BulkResult {
+    TRUE { found: BulkResult_found } = true as i32,
+    FALSE = false as i32,
+}
+
+impl BulkResult {
+    #[allow(clippy::match_single_binding)]
+    pub fn ok(&self) -> bool {
+        match self {
+            BulkResult::TRUE { .. } => true,
+            BulkResult::FALSE => false,
+        }
+    }
+}
+
 // Case values have the switch type: unsigned cases of 2^31 and up, and
 // negative signed ones, must compile and keep their value.
 // A schema constant may have any name, including one x23c might pick for

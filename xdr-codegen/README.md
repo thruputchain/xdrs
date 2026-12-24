@@ -243,6 +243,7 @@ them from the output, along with any comment line that held only markers.
 | `#[rust(ConstWriteXDR)]` | enum, struct, union | Also derive `ConstWriteXDR` |
 | `#[rust(no_debug)]` | enum, struct, union, newtype | Leave out `Debug`. Inline types defined within do not inherit this. |
 | `#[rust(no_eq)]` | enum, struct, union, newtype | Derive only `Clone`, `Debug`, `PartialEq` and `PartialOrd` |
+| `#[rust(no_clone)]` | struct, union, newtype except of a fixed opaque | Leave out `Clone`, for a type too large to copy by accident. A type that holds one needs the marker too, or its derived `Clone` does not compile. Inline structs and unions defined within inherit this. |
 | `#[rust(private_inner)]` | newtype | Keep the wrapped value to the crate: no `From`, `Deref` or `DerefMut`, and `new` and `into_inner` are `pub(crate)`. See below. |
 | `#[rust(untrusted)]` | struct, union | Decode only as `xdrs::Untrusted<T>`, which yields the value through `Validate`. See below. |
 | `#[rust(untrusted)]` | field, arm or typedef of a struct or union type | Hold the type as `xdrs::Untrusted<T>`, as a field of an untrusted type must. See below. |

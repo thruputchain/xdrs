@@ -31,6 +31,8 @@ pub(crate) struct Markers {
     pub(crate) no_debug: bool,
     /// `#[rust(no_eq)]`: derive only the partial comparison traits.
     pub(crate) no_eq: bool,
+    /// `#[rust(no_clone)]` on a struct, union or newtype: leave out `Clone`.
+    pub(crate) no_clone: bool,
     /// `#[rust(private_inner)]` on a newtype: only the crate that includes
     /// the generated module can wrap or unwrap the value.
     pub(crate) private_inner: bool,
@@ -52,6 +54,7 @@ const MARKERS: &[(&str, SetMarker)] = &[
     ("#[rust(ConstWriteXDR)]", |m| m.const_write_xdr = true),
     ("#[rust(no_debug)]", |m| m.no_debug = true),
     ("#[rust(no_eq)]", |m| m.no_eq = true),
+    ("#[rust(no_clone)]", |m| m.no_clone = true),
     ("#[rust(private_inner)]", |m| m.private_inner = true),
     ("#[doc(hidden)]", |m| m.doc_hidden = true),
     (super::UNTRUSTED_MARKER, |m| m.untrusted = true),
