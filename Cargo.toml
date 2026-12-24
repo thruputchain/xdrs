@@ -167,6 +167,7 @@ hex = "0.4.3"
 # Used through check_format! (xdr-repr), which expands to pretty_assertions
 # in the calling crate; cargo-shear can't see that.
 pretty_assertions = { workspace = true }
+tokio = { version = "1.47.1", features = ["macros", "rt"] }
 
 [features]
 default = ["detailed-errors"]
