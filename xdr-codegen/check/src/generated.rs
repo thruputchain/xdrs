@@ -351,6 +351,8 @@ pub type TxBatch = VecM<Tx, MAX_BATCH>;
 
 pub type Amount = u64;
 
+pub type Pair = [i32; 2];
+
 // A schema type with the name a generic parameter would most likely take.
 pub type T = i32;
 
@@ -531,6 +533,18 @@ pub struct Shares {
     pub list: VecM<alloc::sync::Arc<Bulk>, 4>,
     pub pair: [alloc::sync::Arc<Bulk>; 2],
     pub txs: alloc::sync::Arc<TxBatch>,
+}
+
+// Aliases of a scalar and of an array.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(ReadXDR, WriteXDR, ConstXDRSize)]
+#[derive(XDR)]
+#[derive(schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(C)]
+pub struct SharedAliases {
+    pub amount: alloc::sync::Arc<Amount>,
+    pub pair: alloc::sync::Arc<Pair>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

@@ -767,6 +767,30 @@ macro_rules! impl_pointer {
             }
         }
 
+        impl<const N: usize> Declare for $ptr<[u8; N]> {
+            fn declare(name: Ident) -> Declaration {
+                <[u8; N]>::declare(name)
+            }
+        }
+
+        impl<const N: usize> HasTypeSpec for $ptr<[u8; N]> {
+            fn type_spec() -> TypeSpec {
+                <[u8; N]>::type_spec()
+            }
+        }
+
+        impl<T: HasTypeSpec, const N: usize> Declare for $ptr<[T; N]> {
+            fn declare(name: Ident) -> Declaration {
+                <[T; N]>::declare(name)
+            }
+        }
+
+        impl<T: HasTypeSpec, const N: usize> HasTypeSpec for $ptr<[T; N]> {
+            fn type_spec() -> TypeSpec {
+                <[T; N]>::type_spec()
+            }
+        }
+
         impl<T: HasTypeSpec> Declare for $ptr<Option<T>> {
             fn declare(name: Ident) -> Declaration {
                 <Option<T>>::declare(name)
@@ -778,7 +802,22 @@ macro_rules! impl_pointer {
                 <Option<T>>::type_spec()
             }
         }
+
+        impl_pointer!($ptr: i32, u32, i64, u64, bool, f32, f64, i128, u128);
     };
+    ($ptr:ident: $($ty:ty),*) => {$(
+        impl Declare for $ptr<$ty> {
+            fn declare(name: Ident) -> Declaration {
+                <$ty>::declare(name)
+            }
+        }
+
+        impl HasTypeSpec for $ptr<$ty> {
+            fn type_spec() -> TypeSpec {
+                <$ty>::type_spec()
+            }
+        }
+    )*};
 }
 
 const _: () = {

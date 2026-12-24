@@ -395,6 +395,10 @@ pub mod shared_fields {
         pub values: Arc<VecM<u32, 3>>,
         pub data: Arc<VecM<u8, 5>>,
         pub option: Arc<Option<u32>>,
+        pub key: Arc<[u8; 4]>,
+        pub counts: Arc<[u32; 2]>,
+        pub id: Arc<u64>,
+        pub ids: Arc<VecM<Arc<[u8; 4]>, 2>>,
     }
 
     check_format! { shared_fields
@@ -410,6 +414,12 @@ pub mod shared_fields {
             "	unsigned int values<3>;"
             "	opaque data<5>;"
             "	unsigned int *option;"
+            "	opaque key[4];"
+            "	unsigned int counts[2];"
+            "	unsigned hyper id;"
+            "	struct {"
+            "		opaque unnamed_0[4];"
+            "	} ids<2>;"
             "};"
     }
 }

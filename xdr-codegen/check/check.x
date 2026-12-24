@@ -39,6 +39,7 @@ typedef opaque Token<16>; // #[rust(newtype)] #[rust(private_inner)]
 
 typedef Tx TxBatch<MAX_BATCH>;
 typedef unsigned hyper Amount;
+typedef int Pair[2];
 
 // A schema type with the name a generic parameter would most likely take.
 typedef int T;
@@ -95,6 +96,12 @@ struct Shares {
   Bulk list<4>; // #[rust(arc)]
   Bulk pair[2]; // #[rust(arc)]
   TxBatch txs; // #[rust(arc)]
+};
+
+// Aliases of a scalar and of an array.
+struct SharedAliases {
+  Amount amount; // #[rust(arc)]
+  Pair pair; // #[rust(arc)]
 };
 
 union SharesResult switch (bool ok) {

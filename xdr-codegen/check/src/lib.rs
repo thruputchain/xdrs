@@ -977,6 +977,11 @@ mod tests {
             "struct Shares {\n\tBulk whole;\n\tBulk *maybe;\n\tBulk list<4>;\n\
              \tBulk pair[2];\n\tTx txs<4>;\n};\n"
         );
+        assert_eq!(
+            SharedAliases::def().to_string(),
+            "struct SharedAliases {\n\tunsigned hyper amount;\n\
+             \tint pair[2];\n};\n"
+        );
     }
 
     #[cfg(feature = "serde")]
