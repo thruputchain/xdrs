@@ -70,6 +70,23 @@ struct Reading {
   } last;
 };
 
+// A type without Clone, and those that hold it.
+// #[rust(no_clone)]
+struct Bulk {
+  opaque bytes<>;
+};
+typedef Bulk WrappedBulk; // #[rust(newtype)] #[rust(no_clone)]
+
+// #[rust(no_clone)]
+union BulkResult switch (bool ok) {
+case TRUE:
+  struct {
+    WrappedBulk parts<>;
+  } found;
+case FALSE:
+  void;
+};
+
 // Case values have the switch type: unsigned cases of 2^31 and up, and
 // negative signed ones, must compile and keep their value.
 // A schema constant may have any name, including one x23c might pick for

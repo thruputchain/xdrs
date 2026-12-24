@@ -329,11 +329,12 @@ impl Gen<'_> {
 
     /// `Clone`, `Debug` and the comparison traits, as the markers allow.
     fn std_derives(markers: Markers) -> TokenStream {
+        let clone = (!markers.no_clone).then(|| quote! { Clone, });
         let debug = (!markers.no_debug).then(|| quote! { Debug, });
         if markers.no_eq {
-            quote! { #[derive(Clone, #debug PartialEq, PartialOrd)] }
+            quote! { #[derive(#clone #debug PartialEq, PartialOrd)] }
         } else {
-            quote! { #[derive(Clone, #debug PartialEq, Eq, Hash, PartialOrd, Ord)] }
+            quote! { #[derive(#clone #debug PartialEq, Eq, Hash, PartialOrd, Ord)] }
         }
     }
 
@@ -473,9 +474,10 @@ impl Gen<'_> {
             }
             TypeSpec::Enum(_) | TypeSpec::Struct(_) | TypeSpec::Union(_) => {
                 // Inline types get their own derives, so `no_debug` stays
-                // with the type that carries it.
+                // with the type that carries it. An enum is always `Copy`.
                 let markers = Markers {
                     no_debug: false,
+                    no_clone: markers.no_clone && !matches!(ty, TypeSpec::Enum(_)),
                     untrusted: false,
                     ..markers
                 };
@@ -645,16 +647,19 @@ impl Gen<'_> {
             }
             ItemKind::Const(c) => {
                 self.no_private_inner(&comment, c.name.span);
+                self.reject_no_clone(&comment, c.name.span);
                 self.no_untrusted(&comment, c.name.span);
                 self.constant(c, &comment);
             }
             ItemKind::Program(p) => {
                 self.no_private_inner(&comment, p.name.span);
+                self.reject_no_clone(&comment, p.name.span);
                 self.no_untrusted(&comment, p.name.span);
                 self.program(p, &comment);
             }
             ItemKind::Namespace(ns) => {
                 self.no_untrusted(&comment, ns.name.span);
+                self.reject_no_clone(&comment, ns.name.span);
                 self.items(&ns.body);
             }
             ItemKind::Literal(_) => {}
@@ -668,6 +673,19 @@ impl Gen<'_> {
             self.error(
                 span,
                 "`#[rust(private_inner)]` goes on a typedef marked `#[rust(newtype)]`",
+            );
+        }
+    }
+
+    /// Rejects `#[rust(no_clone)]` in the comment of anything but a struct,
+    /// a union or a newtype that is not `Copy`, where it would otherwise be
+    /// dropped without effect.
+    pub(super) fn reject_no_clone(&mut self, comment: &Comment, span: Span) {
+        if comment.markers.no_clone {
+            self.error(
+                span,
+                "`#[rust(no_clone)]` goes on a struct, a union, or a typedef marked \
+                 `#[rust(newtype)]` that is not a fixed-length opaque",
             );
         }
     }
@@ -749,6 +767,7 @@ impl Gen<'_> {
             self.type_def(&decl.name.name, decl.name.span, ty, comment);
             return;
         }
+        self.reject_no_clone(comment, decl.name.span);
         let name = self.name(&decl.name);
         // A typedef takes `untrusted`, but not `box_ptr`, which is for
         // fields and arms.
@@ -803,6 +822,9 @@ impl Gen<'_> {
             DeclType::Opaque { len } => Some(len),
             _ => None,
         };
+        if opaque_len.is_some() {
+            self.reject_no_clone(comment, decl.name.span);
+        }
 
         let doc = comment.attrs();
         let derives = self.derives(markers);
@@ -995,9 +1017,11 @@ impl Gen<'_> {
             let Some(decl) = &member.decl else {
                 // `void;` has no type to mark either.
                 self.no_untrusted(&field_comment, member.span);
+                self.reject_no_clone(&field_comment, member.span);
                 continue;
             };
             self.no_private_inner(&field_comment, decl.name.span);
+            self.reject_no_clone(&field_comment, decl.name.span);
             self.no_untrusted_const_writer(markers, &field_comment, member.span);
             let inline_name = format!("{name}_{}", decl.name.name);
             let ty = self.decl_type(
@@ -1035,6 +1059,7 @@ impl Gen<'_> {
     }
 
     fn enum_def(&mut self, name: &str, span: Span, body: &EnumBody, comment: &Comment) {
+        self.reject_no_clone(comment, span);
         let markers = comment.markers;
         let rust_name = self.ident(name, span);
         let doc = comment.attrs();
@@ -1062,6 +1087,7 @@ impl Gen<'_> {
             let member_comment = Comment::parse(&member.comment);
             self.no_private_inner(&member_comment, member.name.span);
             self.no_untrusted(&member_comment, member.name.span);
+            self.reject_no_clone(&member_comment, member.name.span);
             let doc = member_comment.attrs();
             let ident = self.name(&member.name);
             let value = self.member_value(&member.value, body);
