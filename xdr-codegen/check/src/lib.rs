@@ -82,6 +82,10 @@ impl check_check_v1 for Server {
         Ok(())
     }
 
+    async fn report(&self, _: Hash, _: i32) -> Result<(), ProgramError> {
+        Ok(())
+    }
+
     async fn add(&self, a: i32, b: u64) -> Result<i32, ProgramError> {
         Ok(a + b as i32)
     }
@@ -127,6 +131,10 @@ impl check_check_v1 for SharedServer {
         Ok(())
     }
 
+    async fn report(&self, _: Hash, _: i32) -> Result<(), ProgramError> {
+        Ok(())
+    }
+
     async fn add(&self, a: i32, b: u64) -> Result<i32, ProgramError> {
         Ok(a + b as i32)
     }
@@ -163,6 +171,10 @@ struct OpaqueServer {
 
 impl check_check_v1 for OpaqueServer {
     async fn ping(&self) -> Result<impl xdrs::EncodesAs<()>, ProgramError> {
+        Ok(())
+    }
+
+    async fn report(&self, _: Hash, _: i32) -> Result<impl xdrs::EncodesAs<()>, ProgramError> {
         Ok(())
     }
 
@@ -406,6 +418,7 @@ mod tests {
     use super::*;
     use std::future::{Future, pending, poll_fn};
     use std::pin::pin;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::task::{Context, Poll, Waker};
     use thruput_rpc_api::{CallBuf, ProgVers, RpcHandler, RpcResponse, RpcSender};
@@ -513,6 +526,37 @@ mod tests {
         }
     }
 
+    /// Takes fire-and-forget calls only, and keeps what each one sent.
+    #[derive(Default)]
+    struct Unanswered(Mutex<Vec<(ProgVers, u32, Vec<u8>)>>);
+
+    #[async_trait::async_trait]
+    impl RpcSender for Unanswered {
+        fn call_buf(&self) -> CallBuf {
+            CallBuf::new()
+        }
+
+        async fn send_call(
+            &self,
+            _: ProgVers,
+            _: u32,
+            _: CallBuf,
+        ) -> Result<RpcResponse, RpcError> {
+            panic!("a fire-and-forget call waits for no reply");
+        }
+
+        async fn send_fire_and_forget(
+            &self,
+            progvers: ProgVers,
+            proc: u32,
+            call: CallBuf,
+        ) -> Result<(), RpcError> {
+            let sent = (progvers, proc, call.payload().to_vec());
+            self.0.lock().unwrap().push(sent);
+            Ok(())
+        }
+    }
+
     fn block_on<F: Future>(f: F) -> F::Output {
         let mut f = pin!(f);
         let mut cx = Context::from_waker(Waker::noop());
@@ -609,6 +653,25 @@ mod tests {
             assert_eq!(shared.pending().await.unwrap(), batch);
             assert_eq!(opaque.pending().await.unwrap(), batch);
         });
+    }
+
+    #[test]
+    fn void_procedures_can_be_called_without_waiting() {
+        let sender = Arc::new(Unanswered::default());
+        let client = check_check_v1_Client::new(sender.clone());
+        let hash = Hash::default();
+        block_on(async {
+            client.ping_fire_and_forget().await.unwrap();
+            client.report_fire_and_forget(&hash, -1).await.unwrap();
+        });
+        let progvers = dispatcher().prog_vers();
+        assert_eq!(
+            *sender.0.lock().unwrap(),
+            [
+                (progvers, 0, vec![]),
+                (progvers, 8, xdrs::txs::encode(&(&hash, -1i32)).unwrap()),
+            ]
+        );
     }
 
     #[test]

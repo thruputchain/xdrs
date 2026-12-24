@@ -270,6 +270,7 @@ program check {
     TxBatch pending(void) = 5;
     T scale(T) = 6;
     double ratio(float, Reading) = 7;
+    void report(Hash, int) = 8;
   } = 1;
 } = 0x20000003;
 

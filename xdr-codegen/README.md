@@ -343,7 +343,7 @@ The module is written to be included in a crate that provides:
 | `struct` | A `#[repr(C)]` struct with `pub` fields |
 | `union` | A `#[repr(i32)] #[non_exhaustive]` enum with one variant per case label, and an accessor named after the switch variable that returns the discriminant |
 | An inline `struct`, `union` or `enum` | A type named `PARENT_FIELD`, emitted before its parent |
-| `program` | For each version `V` of program `P`: a handler trait `P_V`, `P_V_Dispatcher` and `P_V_Client`, against `thruput_rpc_api`. Decoded non-scalar values are typed `xdrs::Decoded<T>`. |
+| `program` | For each version `V` of program `P`: a handler trait `P_V`, `P_V_Dispatcher` and `P_V_Client`, against `thruput_rpc_api`. Decoded non-scalar values are typed `xdrs::Decoded<T>`. The client also has an `f_fire_and_forget` for each procedure `f` that returns void: it does not wait for the reply, so it cannot tell whether the call succeeded. |
 
 Some details of unions:
 
@@ -396,6 +396,8 @@ does not compile, or code that is wrong:
   `r#type`.
 - a procedure named `new` or `prog_vers`, which would collide with a
   method of the generated client
+- a procedure named `f_fire_and_forget` beside a procedure `f` that returns
+  void, for the same reason
 - two procedures of the same name in one version
 
 ## Differences from x23c
