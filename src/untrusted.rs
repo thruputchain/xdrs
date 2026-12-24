@@ -180,8 +180,9 @@ impl<T> Untrusted<T> {
         Ok(unsafe { Box::from_raw(Box::into_raw(self).cast::<T>()) })
     }
 
-    /// The value, if it passes `T`'s async check in `ctx`. Dropping the future
-    /// drops the value, unchecked.
+    /// The value, if it passes `T`'s async check in `ctx`. If the future is
+    /// dropped, tasks that the check spawned may still run and hold the value,
+    /// unless the check aborts them.
     pub fn validate_async<'a>(
         self,
         ctx: &'a T::Context<'a>,
