@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::panic::AssertUnwindSafe;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Poll, Waker};
 use tracing::Instrument;
@@ -114,6 +114,16 @@ enum Drain {
 /// Matches x23's `WriteBuffer::kFlushThreshold`.
 const FLUSH_BYTES: usize = 1 << 16;
 
+/// What a record is, which decides whether a backlogged [`Writer`] takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Record {
+    /// A call whose caller waits for the reply.
+    Call,
+    /// A call nobody waits for.
+    FireAndForget,
+    Reply,
+}
+
 #[derive(Default)]
 struct WriteState {
     /// Records accepted since the active drain pass last looked.
@@ -163,12 +173,16 @@ impl WriteState {
 ///
 /// One producer drains inline; other producers append in order. Only a full
 /// socket creates a writable-readiness task, which exits after draining.
-/// An optional output threshold rejects new calls under backlog. Replies always
-/// enter the queue, so admission never discards a response or closes the socket.
+/// An optional output threshold rejects new calls under backlog, and a limit
+/// that is always on rejects fire-and-forget calls. Replies always enter the
+/// queue, so admission never discards a response or closes the socket.
 pub(crate) struct Writer {
     sock: tokio::net::tcp::OwnedWriteHalf,
     state: StdMutex<WriteState>,
     output_admission_threshold_bytes: usize,
+    fire_and_forget_backlog_bytes: usize,
+    /// The socket is full, and a flusher waits for it.
+    blocked: AtomicBool,
     #[cfg(test)]
     write_calls: AtomicUsize,
     #[cfg(test)]
@@ -192,15 +206,15 @@ impl std::fmt::Debug for Writer {
 }
 
 impl Writer {
-    fn new(
-        sock: tokio::net::tcp::OwnedWriteHalf,
-        output_admission_threshold_bytes: Option<usize>,
-    ) -> Self {
+    fn new(sock: tokio::net::tcp::OwnedWriteHalf, config: &crate::ConnectionConfig) -> Self {
         Self {
             sock,
             state: StdMutex::new(WriteState::default()),
-            output_admission_threshold_bytes: output_admission_threshold_bytes
+            output_admission_threshold_bytes: config
+                .output_admission_threshold_bytes
                 .unwrap_or(usize::MAX),
+            fire_and_forget_backlog_bytes: config.fire_and_forget_backlog_bytes,
+            blocked: AtomicBool::new(false),
             #[cfg(test)]
             write_calls: AtomicUsize::new(0),
             #[cfg(test)]
@@ -210,15 +224,29 @@ impl Writer {
 
     /// Start a write unless the active reader will flush this burst.
     pub(crate) fn send_call(self: &Arc<Self>, msg: Vec<u8>) -> io::Result<()> {
-        if self.enqueue(msg, true)? {
+        if self.enqueue(msg, Record::Call)? {
             self.drain();
         }
         Ok(())
     }
 
+    /// [`send_call`](Self::send_call) for a call nobody waits for, which only
+    /// `fire_and_forget_backlog_bytes` keeps from piling up here.
+    fn send_fire_and_forget(self: &Arc<Self>, msg: Vec<u8>) -> io::Result<()> {
+        if self.enqueue(msg, Record::FireAndForget)? {
+            self.drain();
+        }
+        Ok(())
+    }
+
+    /// Whether the socket is full, so that a new record would have to wait.
+    pub(crate) fn is_blocked(&self) -> bool {
+        self.blocked.load(Ordering::Relaxed)
+    }
+
     /// `dwrite`: batch replies while the reader processes buffered input.
     pub(crate) fn send_reply(self: &Arc<Self>, msg: Vec<u8>) -> io::Result<()> {
-        if self.enqueue(msg, false)? {
+        if self.enqueue(msg, Record::Reply)? {
             self.drain();
         }
         Ok(())
@@ -240,7 +268,8 @@ impl Writer {
         clippy::significant_drop_tightening,
         reason = "the lock is last used right before it is released"
     )]
-    fn enqueue(&self, msg: Vec<u8>, call: bool) -> io::Result<bool> {
+    fn enqueue(&self, msg: Vec<u8>, record: Record) -> io::Result<bool> {
+        let call = record != Record::Reply;
         let mut state = lock(&self.state);
         if state.closed {
             return Err(closed_error());
@@ -254,6 +283,14 @@ impl Writer {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "output backlog refuses new calls",
+            ));
+        }
+        if record == Record::FireAndForget
+            && state.buffered_bytes >= self.fire_and_forget_backlog_bytes
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "output backlog refuses fire-and-forget calls",
             ));
         }
         state.buffered_bytes += msg.capacity();
@@ -402,6 +439,7 @@ impl Writer {
                     state.batch = batch;
                     state.batch_off = off;
                     state.spent = spent;
+                    self.blocked.store(true, Ordering::Relaxed);
                     return Drain::WouldBlock;
                 }
             }
@@ -418,6 +456,7 @@ impl Writer {
                 state.batch = batch;
                 state.spent = spent;
                 state.draining = false;
+                self.blocked.store(false, Ordering::Relaxed);
                 return Drain::Done;
             }
             std::mem::swap(&mut batch, &mut state.queue);
@@ -716,39 +755,35 @@ unsafe fn finish_call(slot: NonNull<CallSlot>, reply: Result<&[u8], RpcError>) {
 }
 
 /// Deliver `reply` to call `xid` on the pending map `state`: the call's
-/// decoder runs here, outside the lock. Returns `Some(true)` for a
-/// fire-and-forget call's reply, and `None`, discarding the reply, for an
-/// xid not in the map.
+/// decoder runs here, outside the lock. Returns false, discarding the reply,
+/// for an xid not in the map.
 pub(crate) fn deliver_reply(
     state: &StdMutex<ConnectionState>,
     xid: u32,
     reply: Result<&[u8], RpcError>,
-) -> Option<bool> {
+) -> bool {
     let mut state = lock(state);
-    match state.pending_requests.remove(&xid) {
-        Some(Pending::Call(slot)) => {
-            // SAFETY: removing the entry under the lock makes this its finisher.
-            let waker = unsafe { slot.as_ref().take_waker() };
-            drop(state);
-            unsafe { finish_call(slot, reply) };
-            wake_all(waker);
-            Some(false)
-        }
-        Some(Pending::FireAndForget) => Some(true),
-        None => None,
-    }
+    let Some(Pending(slot)) = state.pending_requests.remove(&xid) else {
+        return false;
+    };
+    // SAFETY: removing the entry under the lock makes this its finisher.
+    let waker = unsafe { slot.as_ref().take_waker() };
+    drop(state);
+    unsafe { finish_call(slot, reply) };
+    wake_all(waker);
+    true
 }
 
-/// A pending map entry: a waiting call, or a fire-and-forget call whose
-/// reply is discarded.
+/// A pending map entry: the slot of a waiting call.
 #[derive(Debug)]
-pub(crate) enum Pending {
-    Call(NonNull<CallSlot>),
-    FireAndForget,
-}
+pub(crate) struct Pending(NonNull<CallSlot>);
 
-// SAFETY: `Call` points at a `Send + Sync` slot that outlives its entry.
+// SAFETY: points at a `Send + Sync` slot that outlives its entry.
 unsafe impl Send for Pending {}
+
+/// Set in the xid of every fire-and-forget call and of no other: nothing
+/// records those calls, so their replies are told apart by xid alone.
+const FIRE_AND_FORGET_XID: u32 = 1 << 31;
 
 /// Hashes xids with one multiply. Every call looks its xid up several
 /// times, and the default SipHash costs more than the rest of the lookup.
@@ -799,28 +834,11 @@ impl ConnectionState {
         }
 
         loop {
-            self.last_xid = self.last_xid.wrapping_add(1);
+            self.last_xid = self.last_xid.wrapping_add(1) & !FIRE_AND_FORGET_XID;
             if let std::collections::hash_map::Entry::Vacant(e) =
                 self.pending_requests.entry(self.last_xid)
             {
-                e.insert(Pending::Call(slot));
-                return Ok(self.last_xid);
-            }
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn register_fire_and_forget(&mut self) -> Result<u32, RpcError> {
-        if self.poisoned {
-            return Err(RpcError::SystemError);
-        }
-
-        loop {
-            self.last_xid = self.last_xid.wrapping_add(1);
-            if let std::collections::hash_map::Entry::Vacant(e) =
-                self.pending_requests.entry(self.last_xid)
-            {
-                e.insert(Pending::FireAndForget);
+                e.insert(Pending(slot));
                 return Ok(self.last_xid);
             }
         }
@@ -828,41 +846,30 @@ impl ConnectionState {
 
     /// Fail every pending call. Pass what this returns to [`wake_all`] once
     /// the lock is released, or their callers stay parked.
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "`faf_count` counts entries of a map"
-    )]
-    fn poison(&mut self) -> (usize, Vec<Waker>) {
+    fn poison(&mut self) -> Vec<Waker> {
         self.poisoned = true;
-        let mut faf_count = 0usize;
         let mut wakers = Vec::new();
-        for (_xid, pending) in self.pending_requests.drain() {
-            match pending {
-                Pending::FireAndForget => faf_count += 1,
-                // SAFETY: draining the entry under the lock makes this its finisher.
-                Pending::Call(slot) => unsafe {
-                    wakers.extend(slot.as_ref().take_waker());
-                    finish_call(slot, Err(RpcError::SystemError));
-                },
+        for (_xid, Pending(slot)) in self.pending_requests.drain() {
+            // SAFETY: draining the entry under the lock makes this its finisher.
+            unsafe {
+                wakers.extend(slot.as_ref().take_waker());
+                finish_call(slot, Err(RpcError::SystemError));
             }
         }
-        (faf_count, wakers)
+        wakers
     }
 }
 
 impl Drop for ConnectionState {
     fn drop(&mut self) {
-        let (_, wakers) = self.poison();
-        wake_all(wakers);
+        wake_all(self.poison());
     }
 }
 
 /// Poison the pending map `state`, failing and waking every call on it.
-/// Returns the number of fire-and-forget calls it held.
-pub(crate) fn poison_calls(state: &StdMutex<ConnectionState>) -> usize {
-    let (faf_count, wakers) = lock(state).poison();
+pub(crate) fn poison_calls(state: &StdMutex<ConnectionState>) {
+    let wakers = lock(state).poison();
     wake_all(wakers);
-    faf_count
 }
 
 /// Wake every caller, even when one's waker panics.
@@ -915,6 +922,8 @@ pub struct ConnectionHandle {
     /// Atomic pending-request counter — avoids locking `connection_state`
     /// for load-balancing queries in DynamicPool.
     pending_count: AtomicUsize,
+    /// Fire-and-forget calls made so far, which numbers their xids.
+    fire_and_forget_count: AtomicU32,
     /// Pool selection only needs the shutdown flag, not the callback map lock.
     poisoned: AtomicBool,
     // Cold — accessed rarely:
@@ -936,14 +945,12 @@ impl ConnectionHandle {
         config: &crate::ConnectionConfig,
         span: tracing::Span,
     ) -> Self {
-        let writer = Arc::new(Writer::new(
-            write_half.into_inner(),
-            config.output_admission_threshold_bytes,
-        ));
+        let writer = Arc::new(Writer::new(write_half.into_inner(), config));
         Self {
             connection_state: StdMutex::new(ConnectionState::new()),
             writer,
             pending_count: AtomicUsize::new(0),
+            fire_and_forget_count: AtomicU32::new(0),
             poisoned: AtomicBool::new(false),
             connection_span: span,
             max_message_size: config.max_message_size,
@@ -960,14 +967,7 @@ impl ConnectionHandle {
         self.poisoned.store(true, Ordering::Relaxed);
         // Fail all pending requests. Wakes callers parked in poll_fn,
         // which will see the entry removed and return Err(SystemError).
-        let faf_count = poison_calls(&self.connection_state);
-        if faf_count > 0 {
-            let _ = self
-                .pending_count
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
-                    Some(cur.saturating_sub(faf_count))
-                });
-        }
+        poison_calls(&self.connection_state);
 
         self.writer.close();
         let mut shutdown = ConnectionShutdown {
@@ -1103,13 +1103,16 @@ impl ConnectionHandle {
     }
 
     /// Deliver a reply the reader parsed out of its receive buffer: the
-    /// call's decoder runs here, outside the connection lock. Returns true
-    /// for a fire-and-forget call's reply.
-    pub(crate) fn deliver_reply(&self, xid: u32, reply: Result<&[u8], RpcError>) -> bool {
-        deliver_reply(&self.connection_state, xid, reply).unwrap_or_else(|| {
+    /// call's decoder runs here, outside the connection lock. The reply to a
+    /// fire-and-forget call is discarded.
+    pub(crate) fn deliver_reply(&self, xid: u32, reply: Result<&[u8], RpcError>) {
+        if xid & FIRE_AND_FORGET_XID != 0 {
+            if let Err(error) = reply {
+                tracing::debug!(xid, %error, "the peer failed a fire-and-forget call");
+            }
+        } else if !deliver_reply(&self.connection_state, xid, reply) {
             tracing::warn!(xid, "received reply for unknown xid");
-            false
-        })
+        }
     }
 
     /// Send an RPC call without waiting for the response.
@@ -1117,16 +1120,20 @@ impl ConnectionHandle {
     /// Completes after the message is queued for the connection's writer; it
     /// never waits for socket capacity. Success does not
     /// confirm that the socket write or peer-side dispatch completed. The
-    /// reader task silently discards the eventual reply.
-    /// Output admission failure returns an error without closing the connection.
+    /// reader discards the reply, if one ever comes.
+    ///
+    /// Fails, leaving the connection open, while the output backlog is over
+    /// [`with_fire_and_forget_backlog_bytes`](crate::ConnectionConfig::with_fire_and_forget_backlog_bytes).
     pub async fn send_fire_and_forget(
         &self,
         progvers: ProgVers,
         proc: u32,
         call: CallBuf,
     ) -> Result<(), RpcError> {
-        let xid = lock(&self.connection_state).register_fire_and_forget()?;
-        self.pending_count.fetch_add(1, Ordering::Relaxed);
+        if self.is_poisoned() {
+            return Err(RpcError::SystemError);
+        }
+        let xid = self.fire_and_forget_count.fetch_add(1, Ordering::Relaxed) | FIRE_AND_FORGET_XID;
 
         let span = tracing::debug_span!(
             parent: &self.connection_span,
@@ -1138,29 +1145,16 @@ impl ConnectionHandle {
             fire_and_forget = true,
         );
 
-        // Guard removes the entry if framing or enqueue fails.
-        let mut guard = FireAndForgetGuard {
-            state: &self.connection_state,
-            pending_count: &self.pending_count,
-            xid,
-            sent: false,
-        };
-
         let msg = self.frame_call_or_warn(call, xid, progvers, proc)?;
 
-        // Use .instrument(span) instead of span.enter() — enter() is
-        // thread-local and incorrect across .await points in multi-thread
-        // runtimes (the future may resume on a different thread).
         async {
-            if let Err(e) = self.writer.send_call(msg) {
+            self.writer.send_fire_and_forget(msg).map_err(|e| {
                 tracing::debug!(?e, "call refused by the connection writer");
                 if e.kind() != io::ErrorKind::WouldBlock {
                     let _shutdown = self.begin_poison();
                 }
-                return Err(RpcError::SystemError); // guard drops and cleans up
-            }
-            guard.sent = true;
-            Ok(())
+                RpcError::SystemError
+            })
         }
         .instrument(span)
         .await
@@ -1192,7 +1186,8 @@ impl ConnectionHandle {
         self.poisoned.load(Ordering::Relaxed)
     }
 
-    /// Returns the number of pending (in-flight) requests.
+    /// Returns the number of pending (in-flight) requests, not counting
+    /// fire-and-forget calls.
     ///
     /// Lock-free — reads an atomic counter instead of acquiring the
     /// connection state mutex. Used by DynamicPool for load balancing.
@@ -1200,10 +1195,10 @@ impl ConnectionHandle {
         self.pending_count.load(Ordering::Relaxed)
     }
 
-    /// Decrement the pending-request counter by one (fire-and-forget cleanup).
-    #[inline(always)]
-    pub(crate) fn decrement_pending(&self) {
-        self.pending_count.fetch_sub(1, Ordering::Relaxed);
+    /// What a pool compares to choose a connection, least first: whether the
+    /// socket is full, then the pending requests. Lock-free.
+    pub(crate) fn load(&self) -> (bool, usize) {
+        (self.writer.is_blocked(), self.num_pending_requests())
     }
 }
 
@@ -1302,33 +1297,6 @@ impl Drop for PendingCall<'_> {
             // Someone claimed it and may be running the decoder, which
             // borrows memory this drop is about to free.
             self.slot.wait_done();
-        }
-    }
-}
-
-/// Drop guard for cancellation safety in `send_fire_and_forget`.
-///
-/// If the future is dropped before the message is sent (e.g. due to a
-/// timeout), this removes the pending entry and decrements the counter.
-/// Unlike `PendingCall`, this only guards the send phase — once sent, the
-/// reader task handles cleanup via `route_reply`.
-struct FireAndForgetGuard<'a> {
-    state: &'a StdMutex<ConnectionState>,
-    pending_count: &'a AtomicUsize,
-    xid: u32,
-    sent: bool,
-}
-
-impl Drop for FireAndForgetGuard<'_> {
-    fn drop(&mut self) {
-        if !self.sent {
-            // Only decrement pending_count if we actually removed the entry.
-            // poison() may have already drained it — without this check, both
-            // paths would decrement, wrapping pending_count to usize::MAX.
-            let removed = lock(self.state).pending_requests.remove(&self.xid);
-            if removed.is_some() {
-                self.pending_count.fetch_sub(1, Ordering::Relaxed);
-            }
         }
     }
 }
@@ -1820,7 +1788,7 @@ mod tests {
         handle.writer.unstall_for_test();
         let xid = peer_xid(&mut peer).await.unwrap();
         assert_eq!(peer_xid(&mut peer).await, Some(999));
-        assert!(!handle.deliver_reply(xid, Ok(b"completed")));
+        handle.deliver_reply(xid, Ok(b"completed"));
         assert_eq!(pending.await.unwrap(), b"completed");
         assert_eq!(handle.num_pending_requests(), 0);
 
@@ -1966,10 +1934,10 @@ mod tests {
         assert_eq!(xid, 1);
 
         // A reply for an unknown xid is ignored.
-        assert!(!handle.deliver_reply(0, Ok(b"world")));
+        handle.deliver_reply(0, Ok(b"world"));
         assert!(!slot.is_done());
 
-        assert!(!handle.deliver_reply(xid, Ok(b"hello")));
+        handle.deliver_reply(xid, Ok(b"hello"));
         assert!(slot.is_done());
         assert!(matches!(
             unsafe { (*slot.outcome.get()).take() },
@@ -1985,7 +1953,7 @@ mod tests {
         );
 
         // A duplicate reply finds no entry.
-        assert!(!handle.deliver_reply(xid, Ok(b"foo")));
+        handle.deliver_reply(xid, Ok(b"foo"));
         drop(slot);
         drop(decode);
         assert_eq!(seen, b"hello");
@@ -2009,7 +1977,7 @@ mod tests {
         std::thread::scope(|s| {
             s.spawn(|| {
                 let mut st = state.lock().unwrap();
-                let Some(Pending::Call(claimed)) = st.pending_requests.remove(&xid) else {
+                let Some(Pending(claimed)) = st.pending_requests.remove(&xid) else {
                     panic!("call entry missing");
                 };
                 // SAFETY: removed under the lock, so this thread finishes it.
@@ -2099,7 +2067,7 @@ mod tests {
         // SAFETY: no lock to contend with in this test.
         unsafe { *slot.waker.get() = Some(std::task::Waker::noop().clone()) };
 
-        let (_, wakers) = state.poison();
+        let wakers = state.poison();
         assert_eq!(wakers.len(), 1);
         assert!(state.pending_requests.is_empty());
         assert!(state.poisoned);
@@ -2113,76 +2081,69 @@ mod tests {
         assert!(state.register_call(NonNull::from(&slot)).is_err());
     }
 
-    #[test]
-    fn test_register_fire_and_forget() {
-        let mut state = ConnectionState::new();
+    /// Their xids never meet a waiting call's, and their replies are dropped.
+    #[tokio::test]
+    async fn fire_and_forget_calls_are_not_recorded() {
+        let (handle, mut peer, _peer_write) = live_pair().await;
+        handle.writer.unstall_for_test();
+        // The next xid a call takes is the first one past the calls' half.
+        lock(&handle.connection_state).last_xid = FIRE_AND_FORGET_XID - 1;
+        handle
+            .fire_and_forget_count
+            .store(u32::MAX, Ordering::Relaxed);
 
-        let xid = state.register_fire_and_forget().unwrap();
-        assert_eq!(xid, 1);
-
-        // Slot should be FireAndForget.
-        match state.pending_requests.get(&xid) {
-            Some(Pending::FireAndForget) => {}
-            other => panic!("expected FireAndForget, got {other:?}"),
+        let mut call = Box::pin(handle.send_call(ProgVers::new(1, 1), 0, CallBuf::new()));
+        std::future::poll_fn(|cx| {
+            assert!(call.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        for _ in 0..2 {
+            handle
+                .send_fire_and_forget(ProgVers::new(1, 1), 0, CallBuf::new())
+                .await
+                .unwrap();
         }
+        assert_eq!(handle.num_pending_requests(), 1);
+        assert_eq!(lock(&handle.connection_state).pending_requests.len(), 1);
 
-        // Poisoned state should reject registration.
-        state.poisoned = true;
-        assert!(state.register_fire_and_forget().is_err());
+        assert_eq!(peer_xid(&mut peer).await, Some(0));
+        assert_eq!(peer_xid(&mut peer).await, Some(u32::MAX));
+        assert_eq!(peer_xid(&mut peer).await, Some(FIRE_AND_FORGET_XID));
+
+        handle.deliver_reply(u32::MAX, Ok(b"ignored"));
+        handle.deliver_reply(FIRE_AND_FORGET_XID, Err(RpcError::SystemError));
+        assert_eq!(handle.num_pending_requests(), 1);
+        handle.deliver_reply(0, Ok(b"answer"));
+        assert_eq!(call.await.unwrap(), b"answer");
+        assert_eq!(handle.num_pending_requests(), 0);
     }
 
     #[tokio::test]
-    async fn test_deliver_reply_fire_and_forget() {
-        let (handle, _peer, _peer_write) = live_pair().await;
+    async fn a_backlog_refuses_fire_and_forget_calls_only() {
+        let config = crate::ConnectionConfig::default().with_fire_and_forget_backlog_bytes(100);
+        let (handle, mut peer, _peer_write) = live_pair_with_config(&config).await;
+        let fire = async || {
+            handle
+                .send_fire_and_forget(ProgVers::new(1, 1), 0, call_with(&[0; 200]))
+                .await
+        };
 
-        // Fire-and-forget call: the entry goes and the reply reports it.
-        let faf_xid = handle
-            .connection_state
-            .lock()
-            .unwrap()
-            .register_fire_and_forget()
-            .unwrap();
-        assert!(handle.deliver_reply(faf_xid, Ok(b"ignored")));
-        assert!(
-            !handle
-                .connection_state
-                .lock()
-                .unwrap()
-                .pending_requests
-                .contains_key(&faf_xid)
-        );
+        // The writer is stalled. A call larger than the limit is queued on
+        // an empty backlog, and it leaves no room for another.
+        fire().await.unwrap();
+        assert_eq!(fire().await, Err(RpcError::SystemError));
+        assert!(!handle.is_poisoned());
+        handle.writer.send_call(record_with_xid(7, b"a")).unwrap();
+        handle.writer.send_reply(record_with_xid(8, b"b")).unwrap();
+        assert_eq!(handle.writer.queued_for_test(), 3);
 
-        // Normal call: finished in place, not reported as fire-and-forget.
-        let mut decode = |_: &[u8]| Ok(());
-        // SAFETY: `decode` outlives `slot`.
-        let slot = unsafe { CallSlot::new(&mut decode) };
-        let normal_xid = handle
-            .connection_state
-            .lock()
-            .unwrap()
-            .register_call(NonNull::from(&slot))
-            .unwrap();
-        assert!(!handle.deliver_reply(normal_xid, Ok(b"hello")));
-        assert!(slot.is_done());
-
-        // Unknown xid.
-        assert!(!handle.deliver_reply(9999, Ok(b"unknown")));
-    }
-
-    #[test]
-    fn test_poison_counts_fire_and_forget() {
-        let mut state = ConnectionState::new();
-
-        // Register a mix of normal and fire-and-forget calls.
-        let mut decode = |_: &[u8]| Ok(());
-        // SAFETY: `decode` outlives `slot`.
-        let slot = unsafe { CallSlot::new(&mut decode) };
-        state.register_call(NonNull::from(&slot)).unwrap();
-        let _faf_xid1 = state.register_fire_and_forget().unwrap();
-        let _faf_xid2 = state.register_fire_and_forget().unwrap();
-
-        let (faf_count, _) = state.poison();
-        assert_eq!(faf_count, 2, "expected 2 fire-and-forget entries");
-        assert!(state.pending_requests.is_empty());
+        // Once the backlog drains, the connection takes them again.
+        handle.writer.unstall_for_test();
+        assert_eq!(peer_xid(&mut peer).await, Some(FIRE_AND_FORGET_XID));
+        assert_eq!(peer_xid(&mut peer).await, Some(7));
+        assert_eq!(peer_xid(&mut peer).await, Some(8));
+        fire().await.unwrap();
+        assert!(peer_xid(&mut peer).await.is_some());
     }
 }

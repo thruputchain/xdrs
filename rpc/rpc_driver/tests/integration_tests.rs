@@ -1104,4 +1104,72 @@ mod tests {
             .unwrap();
         assert_eq!(&*resp, b""); // CountingService returns empty vec
     }
+
+    /// A peer that takes calls and never reads or answers them.
+    async fn silent_peer() -> (std::net::SocketAddr, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let count = accepted.clone();
+        tokio::spawn(async move {
+            let mut streams = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                count.fetch_add(1, Ordering::SeqCst);
+                streams.push(stream);
+            }
+        });
+        (addr, accepted)
+    }
+
+    /// The default configuration bounds what a peer that never reads makes
+    /// its caller hold.
+    #[tokio::test]
+    async fn test_fire_and_forget_to_a_silent_peer_is_bounded() {
+        let (addr, _) = silent_peer().await;
+        let client = connect_client(&addr).await.unwrap();
+        let data = vec![0; 1 << 20];
+        let mut sent = 0;
+        for _ in 0..256 {
+            if client
+                .send_fire_and_forget(ProgVers::new(1, 1), 1, call_with(&data))
+                .await
+                .is_ok()
+            {
+                sent += 1;
+            }
+        }
+        // 16 MiB queued, and what the kernel's socket buffers hold.
+        assert!((16..128).contains(&sent), "{sent} MiB accepted");
+        assert!(!client.is_poisoned());
+        assert_eq!(client.num_pending_requests(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_dynamic_pool_avoids_a_clogged_connection() {
+        let (addr, accepted) = silent_peer().await;
+        let pool = thruput_rpc_driver::pool::DynamicPool::new(
+            addr,
+            2,
+            std::time::Duration::from_secs(60),
+            None,
+        );
+        let data = vec![0; 1 << 20];
+        // One connection serves them all while its socket takes them.
+        for _ in 0..4 {
+            pool.send_fire_and_forget(ProgVers::new(1, 1), 1, call_with(b"small"))
+                .await
+                .unwrap();
+        }
+        assert_eq!(pool.active_connections().await, 1);
+        for _ in 0..32 {
+            pool.send_fire_and_forget(ProgVers::new(1, 1), 1, call_with(&data))
+                .await
+                .unwrap();
+            if pool.active_connections().await == 2 {
+                break;
+            }
+        }
+        assert_eq!(pool.active_connections().await, 2);
+        wait_for_closed(&accepted, 2).await;
+    }
 }

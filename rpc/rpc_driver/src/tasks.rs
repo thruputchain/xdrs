@@ -76,17 +76,13 @@ fn route_reply(
         },
         rpc_msg::reply_body::MSG_DENIED { rreply } => Err(rreply.into()),
     };
-    if client_cbs.deliver_reply(xid, reply) {
-        client_cbs.decrement_pending();
-    }
+    client_cbs.deliver_reply(xid, reply);
 }
 
 /// Route an accepted SUCCESS reply whose payload is `payload`.
 #[inline]
 fn route_success(client_cbs: &ConnectionHandle, xid: u32, payload: &[u8]) {
-    if client_cbs.deliver_reply(xid, Ok(payload)) {
-        client_cbs.decrement_pending();
-    }
+    client_cbs.deliver_reply(xid, Ok(payload));
 }
 
 /// Send a dispatch result (success or error) back to the client. Never
