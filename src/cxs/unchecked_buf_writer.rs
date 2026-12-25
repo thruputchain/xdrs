@@ -51,12 +51,14 @@ impl<'a> UncheckedBufWriter<'a> {
     where
         'a: 's,
     {
-        // SAFETY: the caller guarantees that the sum is in bounds.
-        let extent = unsafe { self.written.unchecked_add(len) };
         debug_assert!(
-            extent <= self.buf.len(),
+            self.written
+                .checked_add(len)
+                .is_some_and(|end| end <= self.buf.len()),
             "UncheckedBufWriter: buffer overflow"
         );
+        // SAFETY: the caller guarantees that the sum is in bounds.
+        let extent = unsafe { self.written.unchecked_add(len) };
 
         let start = self.written;
         self.written = extent;

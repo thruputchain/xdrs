@@ -101,6 +101,12 @@ impl BufWriter {
     fn append(&mut self, bytes: &[u8]) {
         let len = self.0.len();
         self.0.reserve(bytes.len());
+        debug_assert!(
+            self.0
+                .capacity()
+                .checked_sub(len)
+                .is_some_and(|spare| bytes.len() <= spare)
+        );
         // SAFETY: `reserve` made room for `bytes.len()` more bytes after
         // `len`, so the copy stays in the allocation, and the new length is
         // at most the capacity, which is at most `isize::MAX`.

@@ -42,12 +42,14 @@ impl<'a> IntoBufWriter<'a> {
     where
         'a: 's,
     {
-        // SAFETY: `written` is at most `buf.len()`, and every caller passes
-        // a slice length. Both are at most `isize::MAX`, so the sum fits.
-        let extent = unsafe { self.written.unchecked_add(len) };
-        if extent > self.buf.len() {
+        debug_assert!(self.written <= self.buf.len(), "the cursor passed the end");
+        // SAFETY: `written` never passes the end of `buf`.
+        let left = unsafe { self.buf.len().unchecked_sub(self.written) };
+        if len > left {
             return Err(WriteError::SpaceExhausted);
         }
+        // SAFETY: `len <= left`, so the sum is at most `buf.len()`.
+        let extent = unsafe { self.written.unchecked_add(len) };
 
         let start = self.written;
         self.written = extent;

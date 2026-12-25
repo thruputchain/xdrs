@@ -36,13 +36,19 @@ pub(super) fn padding_len(len: usize) -> usize {
     (4 - len % 4) % 4
 }
 
-/// The bytes an opaque of `len` bytes takes: a `prefix` of at most 4 bytes,
-/// the bytes, and their padding.
+/// The bytes the opaque `bytes` takes: a `prefix` of at most 4 bytes, the
+/// bytes, and their padding.
+///
+/// Takes the slice rather than its length because the sum is in range only
+/// for a slice length.
 #[inline]
-pub(super) fn opaque_size(prefix: usize, len: usize) -> usize {
+pub(super) fn opaque_size(prefix: usize, bytes: &[u8]) -> usize {
     debug_assert!(prefix <= 4);
-    // SAFETY: `len` is a slice length, at most `isize::MAX`, and the prefix
-    // and padding add at most 7, so the sum fits a `usize`.
+    let len = bytes.len();
+    debug_assert!(len <= isize::MAX.cast_unsigned());
+    // SAFETY: a slice is at most `isize::MAX` bytes long, and the prefix and
+    // padding add at most 7, so the sum fits a `usize`: at most 2^31 + 6 on
+    // a 32-bit target.
     unsafe { len.unchecked_add(prefix).unchecked_add(padding_len(len)) }
 }
 

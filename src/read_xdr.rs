@@ -789,6 +789,7 @@ where
 
     for elt in guard.slice.iter_mut() {
         read_xdr_in_place(r, elt)?;
+        debug_assert!(guard.initialized < count);
         // SAFETY: the loop visits each of the `count` elements once.
         guard.initialized = unsafe { guard.initialized.unchecked_add(1) };
     }
@@ -799,6 +800,11 @@ where
     )]
     core::mem::forget(guard);
 
+    debug_assert!(
+        vec.capacity()
+            .checked_sub(vec.len())
+            .is_some_and(|spare| count <= spare)
+    );
     // SAFETY: all `count` elements of the spare capacity were initialized,
     // so the new length is at most the capacity.
     unsafe { vec.set_len(vec.len().unchecked_add(count)) };

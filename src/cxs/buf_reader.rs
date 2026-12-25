@@ -36,6 +36,7 @@ impl<'a> BufReader<'a> {
     /// Returns the number of bytes remaining to be read.
     #[inline]
     pub fn remaining(&self) -> usize {
+        debug_assert!(self.pos <= self.data.len(), "the cursor passed the end");
         // SAFETY: `pos` never passes the end of `data`. Unlike `-`, this
         // carries no overflow check in a build with `overflow-checks` on.
         unsafe { self.data.len().unchecked_sub(self.pos) }
@@ -62,6 +63,11 @@ impl<'a> BufReader<'a> {
             core::hint::cold_path();
             return Err(ReadError::source_empty(requested, remaining));
         }
+        debug_assert!(
+            self.pos
+                .checked_add(requested)
+                .is_some_and(|end| end <= self.data.len())
+        );
         // SAFETY: `requested <= remaining`, so the sum is at most
         // `data.len()`.
         let extent = unsafe { self.pos.unchecked_add(requested) };

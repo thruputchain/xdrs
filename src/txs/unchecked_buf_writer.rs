@@ -51,12 +51,14 @@ impl<'a> UncheckedBufWriter<'a> {
     where
         'a: 's,
     {
-        // SAFETY: the caller guarantees that the sum is in bounds.
-        let extent = unsafe { self.written.unchecked_add(len) };
         debug_assert!(
-            extent <= self.buf.len(),
+            self.written
+                .checked_add(len)
+                .is_some_and(|end| end <= self.buf.len()),
             "UncheckedBufWriter: buffer overflow"
         );
+        // SAFETY: the caller guarantees that the sum is in bounds.
+        let extent = unsafe { self.written.unchecked_add(len) };
 
         let start = self.written;
         self.written = extent;
@@ -92,7 +94,7 @@ impl PutUnchecked for UncheckedBufWriter<'_> {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = opaque_size(4, len);
+        let size = opaque_size(4, bytes);
 
         // SAFETY: the caller guarantees space for `size` more bytes. The
         // three sub-slices partition the reserved slice (of length
@@ -103,6 +105,7 @@ impl PutUnchecked for UncheckedBufWriter<'_> {
             buf.get_unchecked_mut(0..4)
                 .write_copy_of_slice(&(len as u32).to_be_bytes());
             // `size` is `4 + len` plus the padding, so this cannot wrap.
+            debug_assert!(size.checked_sub(4).is_some_and(|n| len <= n));
             let end = 4usize.unchecked_add(len);
             buf.get_unchecked_mut(4..end).write_copy_of_slice(bytes);
             buf.get_unchecked_mut(end..size).write_copy_of_slice(pad);
@@ -115,7 +118,7 @@ impl PutUnchecked for UncheckedBufWriter<'_> {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = opaque_size(0, len);
+        let size = opaque_size(0, bytes);
 
         // SAFETY: the caller guarantees space for `size` more bytes; the two
         // sub-slices partition the reserved slice exactly.

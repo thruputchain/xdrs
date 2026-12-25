@@ -42,6 +42,7 @@ impl<'a> IntoBufWriter<'a> {
     where
         'a: 's,
     {
+        debug_assert!(self.written <= self.buf.len(), "the cursor passed the end");
         // SAFETY: `written` never passes the end of `buf`.
         let left = unsafe { self.buf.len().unchecked_sub(self.written) };
         if len > left {
@@ -84,7 +85,7 @@ impl<'a> Put for IntoBufWriter<'a> {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = opaque_size(4, len);
+        let size = opaque_size(4, bytes);
         debug_assert!(size.is_multiple_of(4));
 
         let buf = self.reserve(size)?;
@@ -106,7 +107,7 @@ impl<'a> Put for IntoBufWriter<'a> {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = opaque_size(0, len);
+        let size = opaque_size(0, bytes);
         debug_assert!(size.is_multiple_of(4));
 
         let buf = self.reserve(size)?;
