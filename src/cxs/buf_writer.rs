@@ -93,10 +93,31 @@ impl From<BufWriter> for Vec<u8> {
 
 // Implement the basic byte operations in order
 // to get a Writer implementation for free
+impl BufWriter {
+    /// Appends `bytes`, as `Vec::extend_from_slice` does, but sets the new
+    /// length without an overflow check in a build with `overflow-checks`
+    /// on.
+    #[inline]
+    fn append(&mut self, bytes: &[u8]) {
+        let len = self.0.len();
+        self.0.reserve(bytes.len());
+        // SAFETY: `reserve` made room for `bytes.len()` more bytes after
+        // `len`, so the copy stays in the allocation, and the new length is
+        // at most the capacity, which is at most `isize::MAX`.
+        unsafe {
+            self.0
+                .as_mut_ptr()
+                .add(len)
+                .copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+            self.0.set_len(len.unchecked_add(bytes.len()));
+        }
+    }
+}
+
 impl Put for BufWriter {
     #[inline]
     fn put_byte(&mut self, b: u8) -> WriteResult<()> {
-        self.0.push(b);
+        self.append(&[b]);
         Ok(())
     }
 
@@ -106,7 +127,7 @@ impl Put for BufWriter {
             return Err(WriteError::InvalidArrayLength);
         }
 
-        self.0.extend_from_slice(bytes);
+        self.append(bytes);
 
         Ok(())
     }
