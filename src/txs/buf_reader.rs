@@ -46,13 +46,11 @@ impl<'a> BufReader<'a> {
     }
 
     /// Returns the number of bytes remaining to be read.
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "`pos` never passes the end of `data`"
-    )]
     #[inline]
     pub fn remaining(&self) -> usize {
-        self.data.len() - self.pos
+        // SAFETY: `pos` never passes the end of `data`. Unlike `-`, this
+        // carries no overflow check in a build with `overflow-checks` on.
+        unsafe { self.data.len().unchecked_sub(self.pos) }
     }
 
     /// Returns a slice of the remaining unread bytes.

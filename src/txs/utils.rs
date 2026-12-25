@@ -36,11 +36,8 @@ where
     debug_assert!(reader.position() <= buf.len());
 
     // Not `reader.remaining()`, which slows down small decodes.
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "`position` never passes the end of `buf`"
-    )]
-    let remaining = buf.len() - reader.position();
+    // SAFETY: `position` never passes the end of `buf`.
+    let remaining = unsafe { buf.len().unchecked_sub(reader.position()) };
     if remaining > 0 {
         let remaining = remaining as u64;
         return Err(ReadError::source_remaining(remaining));

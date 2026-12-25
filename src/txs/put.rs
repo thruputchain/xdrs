@@ -36,6 +36,16 @@ pub(super) fn padding_len(len: usize) -> usize {
     (4 - len % 4) % 4
 }
 
+/// The bytes an opaque of `len` bytes takes: a `prefix` of at most 4 bytes,
+/// the bytes, and their padding.
+#[inline]
+pub(super) fn opaque_size(prefix: usize, len: usize) -> usize {
+    debug_assert!(prefix <= 4);
+    // SAFETY: `len` is a slice length, at most `isize::MAX`, and the prefix
+    // and padding add at most 7, so the sum fits a `usize`.
+    unsafe { len.unchecked_add(prefix).unchecked_add(padding_len(len)) }
+}
+
 /// The zero bytes that pad an opaque of `len` bytes to a 4-byte boundary.
 #[expect(clippy::indexing_slicing, reason = "`padding_len` is at most 3")]
 #[inline]
