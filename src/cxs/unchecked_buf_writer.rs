@@ -51,11 +51,8 @@ impl<'a> UncheckedBufWriter<'a> {
     where
         'a: 's,
     {
-        #[expect(
-            clippy::arithmetic_side_effects,
-            reason = "the caller guarantees that the sum is in bounds"
-        )]
-        let extent = self.written + len;
+        // SAFETY: the caller guarantees that the sum is in bounds.
+        let extent = unsafe { self.written.unchecked_add(len) };
         debug_assert!(
             extent <= self.buf.len(),
             "UncheckedBufWriter: buffer overflow"

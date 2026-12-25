@@ -42,11 +42,9 @@ impl<'a> IntoBufWriter<'a> {
     where
         'a: 's,
     {
-        #[expect(
-            clippy::arithmetic_side_effects,
-            reason = "two slice lengths cannot overflow a `usize`"
-        )]
-        let extent = self.written + len;
+        // SAFETY: `written` is at most `buf.len()`, and every caller passes
+        // a slice length. Both are at most `isize::MAX`, so the sum fits.
+        let extent = unsafe { self.written.unchecked_add(len) };
         if extent > self.buf.len() {
             return Err(WriteError::SpaceExhausted);
         }
