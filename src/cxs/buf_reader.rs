@@ -34,13 +34,12 @@ impl<'a> BufReader<'a> {
     }
 
     /// Returns the number of bytes remaining to be read.
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "`pos` never passes the end of `data`"
-    )]
     #[inline]
     pub fn remaining(&self) -> usize {
-        self.data.len() - self.pos
+        debug_assert!(self.pos <= self.data.len(), "the cursor passed the end");
+        // SAFETY: `pos` never passes the end of `data`. Unlike `-`, this
+        // carries no overflow check in a build with `overflow-checks` on.
+        unsafe { self.data.len().unchecked_sub(self.pos) }
     }
 
     /// Returns a slice of the remaining unread bytes.
@@ -64,11 +63,14 @@ impl<'a> BufReader<'a> {
             core::hint::cold_path();
             return Err(ReadError::source_empty(requested, remaining));
         }
-        #[expect(
-            clippy::arithmetic_side_effects,
-            reason = "the sum is at most `data.len()`"
-        )]
-        let extent = self.pos + requested;
+        debug_assert!(
+            self.pos
+                .checked_add(requested)
+                .is_some_and(|end| end <= self.data.len())
+        );
+        // SAFETY: `requested <= remaining`, so the sum is at most
+        // `data.len()`.
+        let extent = unsafe { self.pos.unchecked_add(requested) };
 
         // SAFETY: requested <= remaining implies pos <= extent <= data.len().
         let buf = unsafe { self.data.get_unchecked(self.pos..extent) };

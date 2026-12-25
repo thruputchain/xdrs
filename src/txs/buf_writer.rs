@@ -3,7 +3,7 @@
 //! This module provides [`BufWriter`], which implements [`Writer`](crate::Writer)
 //! for writing TXS-encoded XDR data to a growable buffer.
 
-use super::put::{Put, padding};
+use super::put::{Put, opaque_size, padding};
 use crate::serialize::writer::{WriteError, WriteResult};
 
 use alloc::{vec, vec::Vec};
@@ -95,7 +95,6 @@ impl Put for BufWriter {
     }
 
     #[expect(
-        clippy::arithmetic_side_effects,
         clippy::cast_possible_truncation,
         reason = "the caller checks that the length fits"
     )]
@@ -105,7 +104,7 @@ impl Put for BufWriter {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = 4 + len + pad.len();
+        let size = opaque_size::<4>(bytes);
         debug_assert!(size.is_multiple_of(4));
 
         self.0.reserve(size);
@@ -117,17 +116,13 @@ impl Put for BufWriter {
         Ok(())
     }
 
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "a slice length leaves room for padding"
-    )]
     #[inline]
     fn put_opaque_fixed(&mut self, bytes: &[u8]) -> WriteResult<()> {
         debug_assert!(bytes.len() <= u32::MAX as usize);
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = len + pad.len();
+        let size = opaque_size::<0>(bytes);
         debug_assert!(size.is_multiple_of(4));
 
         self.0.reserve(size);

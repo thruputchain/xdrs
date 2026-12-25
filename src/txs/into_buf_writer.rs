@@ -4,7 +4,7 @@
 //! writing TXS-encoded XDR data into a pre-allocated buffer of
 //! `MaybeUninit<u8>`.
 
-use super::put::{Put, padding};
+use super::put::{Put, opaque_size, padding};
 use crate::serialize::writer::{WriteError, WriteResult};
 use core::mem::MaybeUninit;
 
@@ -42,14 +42,14 @@ impl<'a> IntoBufWriter<'a> {
     where
         'a: 's,
     {
-        #[expect(
-            clippy::arithmetic_side_effects,
-            reason = "two slice lengths leave room for a prefix and padding"
-        )]
-        let extent = self.written + len;
-        if extent > self.buf.len() {
+        debug_assert!(self.written <= self.buf.len(), "the cursor passed the end");
+        // SAFETY: `written` never passes the end of `buf`.
+        let left = unsafe { self.buf.len().unchecked_sub(self.written) };
+        if len > left {
             return Err(WriteError::SpaceExhausted);
         }
+        // SAFETY: `len <= left`, so the sum is at most `buf.len()`.
+        let extent = unsafe { self.written.unchecked_add(len) };
 
         let start = self.written;
         self.written = extent;
@@ -76,7 +76,6 @@ impl<'a> Put for IntoBufWriter<'a> {
     }
 
     #[expect(
-        clippy::arithmetic_side_effects,
         clippy::cast_possible_truncation,
         reason = "the caller checks that the length fits"
     )]
@@ -86,7 +85,7 @@ impl<'a> Put for IntoBufWriter<'a> {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = 4 + len + pad.len();
+        let size = opaque_size::<4>(bytes);
         debug_assert!(size.is_multiple_of(4));
 
         let buf = self.reserve(size)?;
@@ -102,17 +101,13 @@ impl<'a> Put for IntoBufWriter<'a> {
         Ok(())
     }
 
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "a slice length leaves room for padding"
-    )]
     #[inline]
     fn put_opaque_fixed(&mut self, bytes: &[u8]) -> WriteResult<()> {
         debug_assert!(bytes.len() <= u32::MAX as usize);
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = len + pad.len();
+        let size = opaque_size::<0>(bytes);
         debug_assert!(size.is_multiple_of(4));
 
         let buf = self.reserve(size)?;

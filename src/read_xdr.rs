@@ -772,7 +772,6 @@ impl<'r, T> ReadXDR<'r> for core::marker::PhantomData<T> {
 /// it as usual.
 #[cfg(feature = "alloc")]
 #[expect(
-    clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     reason = "the caller made room for `count` elements"
 )]
@@ -790,7 +789,9 @@ where
 
     for elt in guard.slice.iter_mut() {
         read_xdr_in_place(r, elt)?;
-        guard.initialized += 1;
+        debug_assert!(guard.initialized < count);
+        // SAFETY: the loop visits each of the `count` elements once.
+        guard.initialized = unsafe { guard.initialized.unchecked_add(1) };
     }
 
     #[expect(
@@ -799,8 +800,14 @@ where
     )]
     core::mem::forget(guard);
 
-    // SAFETY: all `count` elements of the spare capacity were initialized.
-    unsafe { vec.set_len(vec.len() + count) };
+    debug_assert!(
+        vec.capacity()
+            .checked_sub(vec.len())
+            .is_some_and(|spare| count <= spare)
+    );
+    // SAFETY: all `count` elements of the spare capacity were initialized,
+    // so the new length is at most the capacity.
+    unsafe { vec.set_len(vec.len().unchecked_add(count)) };
     Ok(())
 }
 

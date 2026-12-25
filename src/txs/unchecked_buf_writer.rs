@@ -5,7 +5,7 @@
 //! for writing TXS-encoded XDR data into a pre-allocated buffer of
 //! `MaybeUninit<u8>` that the caller guarantees is large enough.
 
-use super::put::{PutUnchecked, padding};
+use super::put::{PutUnchecked, opaque_size, padding};
 use core::mem::MaybeUninit;
 
 type Mu8 = MaybeUninit<u8>;
@@ -51,15 +51,14 @@ impl<'a> UncheckedBufWriter<'a> {
     where
         'a: 's,
     {
-        #[expect(
-            clippy::arithmetic_side_effects,
-            reason = "the caller guarantees that the sum is in bounds"
-        )]
-        let extent = self.written + len;
         debug_assert!(
-            extent <= self.buf.len(),
+            self.written
+                .checked_add(len)
+                .is_some_and(|end| end <= self.buf.len()),
             "UncheckedBufWriter: buffer overflow"
         );
+        // SAFETY: the caller guarantees that the sum is in bounds.
+        let extent = unsafe { self.written.unchecked_add(len) };
 
         let start = self.written;
         self.written = extent;
@@ -86,7 +85,6 @@ impl PutUnchecked for UncheckedBufWriter<'_> {
     }
 
     #[expect(
-        clippy::arithmetic_side_effects,
         clippy::cast_possible_truncation,
         reason = "the caller guarantees that the length fits"
     )]
@@ -96,7 +94,7 @@ impl PutUnchecked for UncheckedBufWriter<'_> {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = 4 + len + pad.len();
+        let size = opaque_size::<4>(bytes);
 
         // SAFETY: the caller guarantees space for `size` more bytes. The
         // three sub-slices partition the reserved slice (of length
@@ -106,23 +104,21 @@ impl PutUnchecked for UncheckedBufWriter<'_> {
             let buf = self.reserve(size);
             buf.get_unchecked_mut(0..4)
                 .write_copy_of_slice(&(len as u32).to_be_bytes());
-            buf.get_unchecked_mut(4..4 + len).write_copy_of_slice(bytes);
-            buf.get_unchecked_mut(4 + len..size)
-                .write_copy_of_slice(pad);
+            // `size` is `4 + len` plus the padding, so this cannot wrap.
+            debug_assert!(size.checked_sub(4).is_some_and(|n| len <= n));
+            let end = 4usize.unchecked_add(len);
+            buf.get_unchecked_mut(4..end).write_copy_of_slice(bytes);
+            buf.get_unchecked_mut(end..size).write_copy_of_slice(pad);
         }
     }
 
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "the caller guarantees that the length fits"
-    )]
     #[inline]
     unsafe fn put_opaque_fixed(&mut self, bytes: &[u8]) {
         debug_assert!(bytes.len() <= u32::MAX as usize);
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = len + pad.len();
+        let size = opaque_size::<0>(bytes);
 
         // SAFETY: the caller guarantees space for `size` more bytes; the two
         // sub-slices partition the reserved slice exactly.
