@@ -94,7 +94,7 @@ impl PutUnchecked for UncheckedBufWriter<'_> {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = opaque_size(4, bytes);
+        let size = opaque_size::<4>(bytes);
 
         // SAFETY: the caller guarantees space for `size` more bytes. The
         // three sub-slices partition the reserved slice (of length
@@ -118,7 +118,7 @@ impl PutUnchecked for UncheckedBufWriter<'_> {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = opaque_size(0, bytes);
+        let size = opaque_size::<0>(bytes);
 
         // SAFETY: the caller guarantees space for `size` more bytes; the two
         // sub-slices partition the reserved slice exactly.

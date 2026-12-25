@@ -104,7 +104,7 @@ impl Put for BufWriter {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = opaque_size(4, bytes);
+        let size = opaque_size::<4>(bytes);
         debug_assert!(size.is_multiple_of(4));
 
         self.0.reserve(size);
@@ -122,7 +122,7 @@ impl Put for BufWriter {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = opaque_size(0, bytes);
+        let size = opaque_size::<0>(bytes);
         debug_assert!(size.is_multiple_of(4));
 
         self.0.reserve(size);

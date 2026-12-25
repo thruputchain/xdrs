@@ -85,7 +85,7 @@ impl<'a> Put for IntoBufWriter<'a> {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = opaque_size(4, bytes);
+        let size = opaque_size::<4>(bytes);
         debug_assert!(size.is_multiple_of(4));
 
         let buf = self.reserve(size)?;
@@ -107,7 +107,7 @@ impl<'a> Put for IntoBufWriter<'a> {
 
         let len = bytes.len();
         let pad = padding(len);
-        let size = opaque_size(0, bytes);
+        let size = opaque_size::<0>(bytes);
         debug_assert!(size.is_multiple_of(4));
 
         let buf = self.reserve(size)?;
