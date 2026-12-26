@@ -3,8 +3,9 @@
 //! This module provides [`BufReader`], which implements [`Reader`] for reading
 //! CXS-encoded XDR data from a byte slice.
 
+use super::limits::V_MULTIBYTE;
 #[cfg(not(feature = "permissive"))]
-use super::limits::{IH_MAX, IH_MIN};
+use super::limits::{IH_MAX, IH_MIN, UH_MAX};
 
 use crate::serialize::reader::{ReadError, ReadResult, Reader};
 
@@ -108,7 +109,7 @@ impl<'a> BufReader<'a> {
         let v = h & !0xc0;
         let n: i64;
 
-        if v == 63 {
+        if v == V_MULTIBYTE {
             // The number is encoded in the following bytes
 
             // SAFETY: get_input(N) returns exactly N initialized bytes
@@ -189,7 +190,7 @@ impl<'a> BufReader<'a> {
         let s = (h & 0xc0) >> 6;
         let v = h & !0xc0;
 
-        if v == 63 {
+        if v == V_MULTIBYTE {
             // The number is encoded in the following bytes
 
             // SAFETY: get_input(N) returns exactly N initialized bytes
@@ -214,7 +215,7 @@ impl<'a> BufReader<'a> {
                 // validate that the smallest possible encoding was used
 
                 const N_BYTE_REPR_MIN: [u64; 4] = [
-                    63,
+                    UH_MAX as u64 + 1,
                     u8::MAX as u64 + 1,
                     u16::MAX as u64 + 1,
                     u32::MAX as u64 + 1,

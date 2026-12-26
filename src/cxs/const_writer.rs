@@ -16,6 +16,9 @@
     reason = "each cast follows a range check; `TryFrom` is not const"
 )]
 
+use super::limits::{
+    IH_MAX, IH_MIN, S_1BYTE, S_2BYTE, S_4BYTE, S_8BYTE, S_HEADER, UH_MAX, V_MULTIBYTE,
+};
 use crate::discrim::DiscriminantEncoding;
 
 /// A const-compatible writer for CXS (Compact XDR Serialization).
@@ -30,18 +33,6 @@ pub struct ConstWriter<const N: usize> {
     buf: [u8; N],
     pos: usize,
 }
-
-// CXS encoding constants (mirrors cxs::limits and cxs::put)
-const V_MULTIBYTE: u8 = 63;
-const S_8BYTE: u8 = 3 << 6;
-const S_4BYTE: u8 = 2 << 6;
-const S_2BYTE: u8 = 1 << 6;
-const S_1BYTE: u8 = 0 << 6;
-const S_HEADER: u8 = 0 << 6;
-
-const IH_MAX: i8 = 31;
-const IH_MIN: i8 = -31;
-const UH_MAX: u8 = 62;
 
 impl<const N: usize> Default for ConstWriter<N> {
     fn default() -> Self {
