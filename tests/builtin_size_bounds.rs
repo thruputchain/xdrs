@@ -26,9 +26,7 @@ mod cxs {
     const _: () = assert!(bound::<&'static str>().is_none());
     const _: () = assert!(bound::<&'static [u32]>().is_none());
 
-    // Owned heap `Box` is also a pointer cut (alloc only; no-alloc `Box`
-    // holds `T` inline and is not a pointer). None propagates through an
-    // enclosing fold.
+    // The heap `Box` is also a pointer cut; the no-alloc one holds `T` inline.
     #[cfg(feature = "alloc")]
     const _: () = assert!(bound::<Box<u32>>().is_none());
     #[cfg(feature = "alloc")]
@@ -36,9 +34,8 @@ mod cxs {
     #[cfg(feature = "alloc")]
     const _: () = assert!(bound::<Option<Box<u32>>>().is_none());
 
-    // A type whose recursion passes through `Box` folds to `None` with no
-    // const-eval cycle, the property the literal `None` protects. Mirrors
-    // what `#[derive(ConstXDRSize)]` emits for `struct Rec(Option<Box<Rec>>)`.
+    // What `#[derive(ConstXDRSize)]` emits for `struct Rec(Option<Box<Rec>>)`:
+    // recursion through `Box` has no const-eval cycle.
     #[cfg(feature = "alloc")]
     struct Rec;
     #[cfg(feature = "alloc")]
@@ -111,9 +108,7 @@ mod txs {
     const _: () = assert!(bound::<&'static str>().is_none());
     const _: () = assert!(bound::<&'static [u32]>().is_none());
 
-    // Owned heap `Box` is also a pointer cut (alloc only; no-alloc `Box`
-    // holds `T` inline and is not a pointer). None propagates through an
-    // enclosing fold.
+    // `Box` and recursion through it, as in `cxs` above.
     #[cfg(feature = "alloc")]
     const _: () = assert!(bound::<Box<u32>>().is_none());
     #[cfg(feature = "alloc")]
@@ -121,9 +116,6 @@ mod txs {
     #[cfg(feature = "alloc")]
     const _: () = assert!(bound::<Option<Box<u32>>>().is_none());
 
-    // A type whose recursion passes through `Box` folds to `None` with no
-    // const-eval cycle, the property the literal `None` protects. Mirrors
-    // what `#[derive(ConstXDRSize)]` emits for `struct Rec(Option<Box<Rec>>)`.
     #[cfg(feature = "alloc")]
     struct Rec;
     #[cfg(feature = "alloc")]
