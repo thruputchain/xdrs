@@ -1,12 +1,4 @@
-//! Reading XDR values from a serialization format.
-//!
-//! This module defines the [`Reader`] trait, which provides methods for
-//! reading [XDR][RFC-4506] primitive types (as defined in RFC 4506)
-//! from some underlying serialization format.
-//! Implementations of this trait can be used with [`ReadXDR`](crate::ReadXDR)
-//! to deserialize complex types.
-//!
-//! [RFC-4506]: https://datatracker.ietf.org/doc/html/rfc4506
+//! Reading XDR values from a serialization format, with a [`Reader`].
 
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
@@ -17,12 +9,14 @@ use crate::discrim::DiscriminantEncoding;
 
 /// A reader that can produce XDR values, some borrowed with lifetime `'r`.
 ///
-/// This trait provides methods for reading XDR primitive types from an
-/// underlying serialization format. The lifetime parameter `'r` represents
-/// the lifetime of data borrowed from the reader.
+/// This trait provides methods for reading [XDR][RFC-4506] primitive types
+/// from an underlying serialization format. The lifetime parameter `'r`
+/// represents the lifetime of data borrowed from the reader.
 ///
 /// Implementations of this trait are used by [`ReadXDR`](crate::ReadXDR)
 /// to deserialize complex types.
+///
+/// [RFC-4506]: https://datatracker.ietf.org/doc/html/rfc4506
 ///
 /// # Safety
 ///

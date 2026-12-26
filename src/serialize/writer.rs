@@ -1,12 +1,4 @@
-//! Writing XDR values to a serialization format.
-//!
-//! This module defines the [`Writer`] trait, which provides methods for
-//! writing [XDR][RFC-4506] primitive types (as defined in RFC 4506)
-//! to some underlying serialization format.
-//! Implementations of this trait can be used with [`WriteXDR`](crate::WriteXDR)
-//! to serialize complex types.
-//!
-//! [RFC-4506]: https://datatracker.ietf.org/doc/html/rfc4506
+//! Writing XDR values to a serialization format, with a [`Writer`].
 
 use crate::discrim::DiscriminantEncoding;
 
@@ -36,13 +28,14 @@ pub type WriteResult<T = ()> = core::result::Result<T, WriteError>;
 
 /// Something that can write XDR values to a serialization format.
 ///
-/// This trait provides methods for writing XDR primitive types to an
-/// underlying serialization format. The type parameter `F` represents
+/// This trait provides methods for writing [XDR][RFC-4506] primitive types
+/// to an underlying serialization format. The type parameter `F` represents
 /// the format being written (e.g., `CXS` or `TXS`).
 ///
 /// Implementations of this trait are used by [`WriteXDR`](crate::WriteXDR)
 /// to serialize complex types.
 ///
+/// [RFC-4506]: https://datatracker.ietf.org/doc/html/rfc4506
 pub trait Writer<F> {
     // Callers must ensure bytes.len() <= u32::MAX; only debug-asserted.
     #[doc(hidden)]

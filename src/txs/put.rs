@@ -6,19 +6,15 @@
 use crate::serialize::writer::{WriteError, WriteResult, Writer};
 use crate::serialize::writer_unchecked::WriterUnchecked;
 
-/// Implement this basic byte operation in order
+/// Implement these basic byte operations in order
 /// to get a `Writer<TXS>` implementation for free
 pub(crate) trait Put {
-    // fn put_byte(&mut self, b: u8) -> Result<()>;
     fn put_bytes(&mut self, bytes: &[u8]) -> WriteResult<()>;
 
-    // Per benchmarks, putting an opaque vec using just put_bytes is quite expensiver
-    // (and somewhat surprisingly, much slower than the equivalent on CXS).
-    // As previously implemented with put_bytes(), it was 3 put_bytes calls
-    // (header, value, padding).
+    // The opaque methods are separate because a `put_bytes` call for each of
+    // the header, the value and the padding is much slower.
     fn put_opaque_variable(&mut self, bytes: &[u8]) -> WriteResult<()>;
 
-    // put_opaque_fixed is similarly expensive
     fn put_opaque_fixed(&mut self, bytes: &[u8]) -> WriteResult<()>;
 }
 

@@ -57,8 +57,7 @@ impl<'a> BufReader<'a> {
         let remaining = self.remaining();
         if requested > remaining {
             // Without the hint, LLVM duplicates the error return into every
-            // fixed-width arm of read_unsigned/read_signed: +36 B of RV32
-            // .text per contract. Native codegen is left unchanged.
+            // fixed-width arm of read_unsigned/read_signed on RV32.
             #[cfg(all(target_arch = "riscv32", target_os = "none"))]
             core::hint::cold_path();
             return Err(ReadError::source_empty(requested, remaining));
@@ -291,10 +290,6 @@ unsafe impl<'r> Reader<'r> for BufReader<'r> {
     }
 
     /// Reads a 32-bit IEEE 754 float from raw little-endian bytes.
-    ///
-    /// CXS encodes floats as fixed-size raw bytes (not variable-width
-    /// compressed). Little-endian byte order follows CXS convention
-    /// (not RFC 4506 big-endian).
     #[inline]
     fn read_f32(&mut self) -> ReadResult<f32> {
         let input = self.read_opaque_fixed(4)?;
@@ -305,10 +300,6 @@ unsafe impl<'r> Reader<'r> for BufReader<'r> {
     }
 
     /// Reads a 64-bit IEEE 754 double from raw little-endian bytes.
-    ///
-    /// CXS encodes floats as fixed-size raw bytes (not variable-width
-    /// compressed). Little-endian byte order follows CXS convention
-    /// (not RFC 4506 big-endian).
     #[inline]
     fn read_f64(&mut self) -> ReadResult<f64> {
         let input = self.read_opaque_fixed(8)?;

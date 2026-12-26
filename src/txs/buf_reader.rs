@@ -126,10 +126,8 @@ unsafe impl<'r> Reader<'r> for BufReader<'r> {
 
     #[inline]
     fn read_i16(&mut self) -> ReadResult<i16> {
-        // i16 is encoded as a 4-byte big-endian i32. The upper two bytes are
-        // padding: they must be zero (or 0xFF for sign-extension) by default,
-        // but in permissive mode non-zero padding is accepted and the value is
-        // truncated to 16 bits.
+        // An i16 is encoded as an i32. The upper two bytes must be its sign
+        // extension, except in permissive mode, which ignores them.
         let n = self.read_i32()?;
         #[cfg(not(feature = "permissive"))]
         let n = i16::try_from(n).map_err(|_| ReadError::integer_out_of_range())?;
@@ -141,9 +139,8 @@ unsafe impl<'r> Reader<'r> for BufReader<'r> {
 
     #[inline]
     fn read_u16(&mut self) -> ReadResult<u16> {
-        // u16 is encoded as a 4-byte big-endian u32. The upper two bytes are
-        // padding: they must be zero by default, but in permissive mode
-        // non-zero padding is accepted and the value is truncated to 16 bits.
+        // A u16 is encoded as a u32. The upper two bytes must be zero, except
+        // in permissive mode, which ignores them.
         let n = self.read_u32()?;
         #[cfg(not(feature = "permissive"))]
         let n = u16::try_from(n).map_err(|_| ReadError::integer_out_of_range())?;

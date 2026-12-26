@@ -63,13 +63,8 @@ impl<'a> UncheckedBufWriter<'a> {
         let start = self.written;
         self.written = extent;
 
-        // SAFETY: the caller contract `written + len <= buf.len()` bounds
-        // the mathematical sum by `buf.len() <= isize::MAX`, so
-        // `self.written + len` cannot overflow usize when the contract is
-        // upheld. `start <= extent` follows because `start` is the old
-        // `self.written` and `len` is non-negative (usize). Both `start`
-        // and `extent` are therefore in `0..=self.buf.len()`, making the
-        // range valid for `get_unchecked_mut`.
+        // SAFETY: `start <= extent`, and the caller guarantees that `extent`
+        // is at most `buf.len()`.
         unsafe { self.buf.get_unchecked_mut(start..extent) }
     }
 }

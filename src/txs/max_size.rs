@@ -1,7 +1,7 @@
 //! Worst-case TXS size bounds.
 //!
 //! [`ConstMaxSize`] reports, per type, the worst-case TXS encoded size over
-//! all values of the type as an associated const — usable in const contexts
+//! all values of the type as an associated const, usable in const contexts
 //! (e.g. sizing a static buffer) without a value in hand.
 //!
 //! Bounds fold through by-value layout only; boundedness does not cross
@@ -72,17 +72,13 @@ impl<T: ConstMaxSize, const N: usize> ConstMaxSize for [T; N] {
     const MAX_SIZE: Option<usize> = max_size_array(N, T::MAX_SIZE);
 }
 
-// Pointer cut: boundedness does not cross a reference. Literal `None`, no
-// bound on `T`, so the pointee's bound is never named (or evaluated).
+// Pointer cut (see the module docs).
 impl<T: ?Sized> ConstMaxSize for &T {
     const MAX_SIZE: Option<usize> = None;
 }
 
-// Pointer cut: an owned heap `Box` is indirection — a cycle edge for
-// recursive types, even though it XDR-encodes transparently as its pointee.
-// Literal `None`, no bound on `T`, so the pointee's bound is never named (or
-// evaluated). In no-`alloc` builds `Box<T>` is an inline newtype around `T`
-// (see below) and takes `T`'s bound; this covers the `alloc` heap `Box`.
+// Pointer cut: the heap `Box` of `alloc` builds, even though it encodes as
+// its pointee.
 #[cfg(feature = "alloc")]
 impl<T: ?Sized> ConstMaxSize for alloc::boxed::Box<T> {
     const MAX_SIZE: Option<usize> = None;
@@ -159,10 +155,8 @@ impl<const MAX: u32> ConstMaxSize for VecM<u8, MAX> {
     const MAX_SIZE: Option<usize> = max_size_opaque_variable(MAX);
 }
 
-// Pointer cut: an element-generic `VecM` is heap-backed indirection — a
-// cycle edge for recursive types. Literal `None`; the `T: ConstMaxSize`
-// bound exists only to keep this impl disjoint from `VecM<u8, MAX>`, and
-// `StaticIfNoAlloc` mirrors the bound on `VecM` itself.
+// Pointer cut. `T: ConstMaxSize` only keeps this impl disjoint from the one
+// for `VecM<u8, MAX>`; `StaticIfNoAlloc` mirrors the bound on `VecM` itself.
 impl<T: ConstMaxSize + StaticIfNoAlloc, const MAX: u32> ConstMaxSize for VecM<T, MAX> {
     const MAX_SIZE: Option<usize> = None;
 }

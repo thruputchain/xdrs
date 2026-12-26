@@ -1,17 +1,9 @@
 //! Writing XDR values to a serialization format without runtime checks.
 //!
-//! This module defines the [`WriterUnchecked`] trait, the infallible, unsafe
-//! counterpart to [`Writer`](crate::serialize::writer::Writer). Its methods
-//! perform no runtime bounds checking: the caller must guarantee up front
-//! that the writer's underlying buffer is large enough for everything
-//! written, typically by sizing it with the worst-case bounds computed by
-//! `#[derive(ConstXDRSize)]` (`cxs::ConstMaxSize` / `txs::ConstMaxSize`).
-//!
-//! Preconditions are checked with `debug_assert!` only, so misuse is caught
-//! in debug builds at zero release-mode cost. This is intended for
-//! code-size-sensitive targets (e.g. wasm or rv32 guest programs) where the
-//! `WriteResult` plumbing and per-write bounds checks of
-//! [`Writer`](crate::serialize::writer::Writer) are unwanted overhead.
+//! [`WriterUnchecked`] is intended for code-size-sensitive targets (e.g. wasm
+//! or rv32 guest programs). Callers typically size the buffer with the
+//! worst-case bounds computed by `#[derive(ConstXDRSize)]`
+//! (`cxs::ConstMaxSize` / `txs::ConstMaxSize`).
 
 use crate::discrim::DiscriminantEncoding;
 
