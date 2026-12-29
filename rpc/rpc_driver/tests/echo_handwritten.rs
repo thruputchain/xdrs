@@ -103,6 +103,9 @@ mod allocation_benchmark {
     }
 }
 
+#[expect(dead_code, reason = "the typed client builds these tests' calls")]
+mod common;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -258,6 +261,7 @@ impl TestProgram_TestVersion_Client {
 
 #[cfg(test)]
 mod tests {
+    use super::common::start_server;
     use super::*;
     use std::sync::Arc;
     use thruput_rpc_driver::ProgramError;
@@ -265,9 +269,7 @@ mod tests {
     use thruput_rpc_driver::pool::DynamicPool;
     use thruput_rpc_driver::tasks::launch_read_task;
     use thruput_rpc_driver::tcp_connection::connect;
-    use thruput_rpc_driver::{
-        RpcServer, connect_client, handler::ServiceMap, tcp_connection::accept,
-    };
+    use thruput_rpc_driver::{connect_client, handler::ServiceMap, tcp_connection::accept};
     use tokio::net::TcpListener;
 
     struct EchoCallbackService {}
@@ -310,19 +312,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_echo_client_server() {
-        // Set up TCP listener for self-connection
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        // Create service map
-        let mut service_map = ServiceMap::new();
-        service_map.add_service(Box::new(TestProgram_TestVersion_Dispatcher {
-            inner: Box::new(EchoCallbackService {}),
-        }));
-
-        // server
-        let server = RpcServer::new(listener, service_map);
-        server.spawn();
+        let addr = start_server(Box::new(TestProgram_TestVersion_Dispatcher::new(Box::new(
+            EchoCallbackService {},
+        ))))
+        .await;
 
         println!("server started");
         // client
@@ -346,19 +339,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_echo_client_server_dynamic_pool() {
-        // Set up TCP listener for self-connection
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        // Create service map
-        let mut service_map = ServiceMap::new();
-        service_map.add_service(Box::new(TestProgram_TestVersion_Dispatcher {
-            inner: Box::new(EchoCallbackService {}),
-        }));
-
-        // server
-        let server = RpcServer::new(listener, service_map);
-        server.spawn();
+        let addr = start_server(Box::new(TestProgram_TestVersion_Dispatcher::new(Box::new(
+            EchoCallbackService {},
+        ))))
+        .await;
 
         // client backed by a dynamic pool instead of a single connection
         let pool = Arc::new(DynamicPool::new(
@@ -474,16 +458,10 @@ mod tests {
     #[tokio::test]
     async fn test_failing_service() {
         // Test that a service returning errors produces RpcError::SystemError on the client
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let mut service_map = ServiceMap::new();
-        service_map.add_service(Box::new(TestProgram_TestVersion_Dispatcher {
-            inner: Box::new(FailingService {}),
-        }));
-
-        let server = RpcServer::new(listener, service_map);
-        server.spawn();
+        let addr = start_server(Box::new(TestProgram_TestVersion_Dispatcher::new(Box::new(
+            FailingService {},
+        ))))
+        .await;
 
         let conn = connect_client(&addr).await.unwrap();
         let client = TestProgram_TestVersion_Client::new(conn.handle().clone());
@@ -535,20 +513,13 @@ mod tests {
     #[tokio::test]
     async fn test_bidirectional_rpc() {
         // Server registers TestProgram service backed by CallbackEchoService
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
         let callback_received = Arc::new(tokio::sync::Notify::new());
-
-        let mut server_services = ServiceMap::new();
-        server_services.add_service(Box::new(TestProgram_TestVersion_Dispatcher::new(Box::new(
+        let addr = start_server(Box::new(TestProgram_TestVersion_Dispatcher::new(Box::new(
             CallbackEchoService {
                 callback_result: callback_received.clone(),
             },
-        ))));
-
-        let server = RpcServer::new(listener, server_services);
-        server.spawn();
+        ))))
+        .await;
 
         // Client connects with its own ServiceMap containing a TestProgram dispatcher
         let mut client_services = ServiceMap::new();

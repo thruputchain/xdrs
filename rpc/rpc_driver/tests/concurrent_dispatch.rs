@@ -1,23 +1,20 @@
 //! Tests for the single ready-inline / suspended-task dispatch path.
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use common::{call_with, start_server, start_server_with_config};
 use thruput_rpc_driver::{
-    CallBuf, ConnectionConfig, ProgVers, RpcError, RpcServer, connect_client_with_config,
-    handler::RpcHandler, handler::ServiceMap,
+    CallBuf, ConnectionConfig, ProgVers, RpcError, connect_client_with_config, handler::RpcHandler,
+    handler::ServiceMap,
 };
 
 const ECHO_PROG: ProgVers = ProgVers::new(1, 1);
 const CALLBACK_PROG: ProgVers = ProgVers::new(2, 1);
-
-fn call_with(payload: &[u8]) -> CallBuf {
-    let mut call = CallBuf::new();
-    call.extend_from_slice(payload);
-    call
-}
 
 /// Simple echo service.
 struct EchoService;
@@ -123,49 +120,6 @@ impl RpcHandler for PanicBeforeAwaitService {
     fn prog_vers(&self) -> ProgVers {
         ECHO_PROG
     }
-}
-
-/// Service that panics on proc 1.
-struct PanickingService;
-
-#[async_trait]
-impl RpcHandler for PanickingService {
-    async fn dispatch(&self, proc: u32, data: &[u8]) -> Result<Vec<u8>, RpcError> {
-        match proc {
-            0 => Ok(data.to_vec()),
-            1 => panic!("intentional test panic"),
-            _ => Err(RpcError::InvalidProcedure),
-        }
-    }
-    fn prog_vers(&self) -> ProgVers {
-        ECHO_PROG
-    }
-}
-
-/// Start a server with the given service, return its address.
-async fn start_server(service: Box<dyn RpcHandler>) -> std::net::SocketAddr {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let mut services = ServiceMap::new();
-    services.add_service(service);
-    let server = RpcServer::new(listener, services);
-    server.spawn();
-    addr
-}
-
-/// Start a server with the given config (services are in the config).
-async fn start_server_with_config(config: ConnectionConfig) -> std::net::SocketAddr {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = RpcServer::new_with_config(listener, config);
-    server.spawn();
-    addr
-}
-
-async fn start_inline_server(service: Box<dyn RpcHandler>) -> std::net::SocketAddr {
-    let mut services = ServiceMap::new();
-    services.add_service(service);
-    start_server_with_config(ConnectionConfig::new(None, services)).await
 }
 
 /// Keep a callback pending until the test explicitly releases it.
@@ -443,34 +397,6 @@ async fn test_concurrent_throughput() {
     );
 }
 
-#[tokio::test]
-async fn test_panic_recovery() {
-    let addr = start_server(Box::new(PanickingService)).await;
-    let client = connect_client_with_config(&addr, ConnectionConfig::default())
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
-
-    // proc 0 = normal echo, should work
-    let result = client.send_call(ECHO_PROG, 0, call_with(b"ok")).await;
-    assert_eq!(result.unwrap(), b"ok");
-
-    // proc 1 = panic — should get error response, not hang
-    let result = tokio::time::timeout(
-        Duration::from_secs(2),
-        client.send_call(ECHO_PROG, 1, call_with(b"boom")),
-    )
-    .await;
-    assert!(result.is_ok(), "panic handler should not deadlock");
-    assert_eq!(result.unwrap().unwrap_err(), RpcError::SystemError);
-
-    // Connection should still be alive — send another normal request
-    let result = client
-        .send_call(ECHO_PROG, 0, call_with(b"still alive"))
-        .await;
-    assert_eq!(result.unwrap(), b"still alive");
-}
-
 // ---------------------------------------------------------------------------
 // Inline fast path for ready handlers
 // ---------------------------------------------------------------------------
@@ -479,7 +405,7 @@ async fn test_panic_recovery() {
 #[tokio::test]
 async fn test_ready_handler_answered_inline() {
     let entered = Arc::new(AtomicUsize::new(0));
-    let addr = start_inline_server(Box::new(ReadinessService {
+    let addr = start_server(Box::new(ReadinessService {
         entered: entered.clone(),
     }))
     .await;
@@ -503,7 +429,7 @@ async fn test_ready_handler_answered_inline() {
 #[tokio::test]
 async fn test_suspending_handler_completes_after_probe() {
     let entered = Arc::new(AtomicUsize::new(0));
-    let addr = start_inline_server(Box::new(ReadinessService {
+    let addr = start_server(Box::new(ReadinessService {
         entered: entered.clone(),
     }))
     .await;
@@ -531,7 +457,7 @@ async fn test_suspending_handler_completes_after_probe() {
 #[tokio::test]
 async fn test_mixed_ready_and_suspending_calls() {
     let entered = Arc::new(AtomicUsize::new(0));
-    let addr = start_inline_server(Box::new(ReadinessService {
+    let addr = start_server(Box::new(ReadinessService {
         entered: entered.clone(),
     }))
     .await;
@@ -563,7 +489,7 @@ async fn test_mixed_ready_and_suspending_calls() {
 /// caller gets SystemError and the connection stays usable.
 #[tokio::test]
 async fn test_panic_on_probe_poll_is_isolated() {
-    let addr = start_inline_server(Box::new(PanicBeforeAwaitService)).await;
+    let addr = start_server(Box::new(PanicBeforeAwaitService)).await;
     let client = connect_client_with_config(&addr, ConnectionConfig::default())
         .await
         .unwrap();
@@ -574,7 +500,7 @@ async fn test_panic_on_probe_poll_is_isolated() {
     )
     .await;
     assert!(result.is_ok(), "panic on probe poll hung the dispatch loop");
-    assert!(result.unwrap().is_err(), "expected an error reply");
+    assert_eq!(result.unwrap().unwrap_err(), RpcError::SystemError);
 
     // Connection must survive the panic.
     let response = client
