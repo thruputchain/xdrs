@@ -3,16 +3,11 @@
 
 #![allow(clippy::upper_case_acronyms)]
 
-use super::limits::{IH_MAX, IH_MIN, UH_MAX};
+use super::limits::{
+    IH_MAX, IH_MIN, S_1BYTE, S_2BYTE, S_4BYTE, S_8BYTE, S_HEADER, UH_MAX, V_MULTIBYTE,
+};
 use crate::serialize::writer::{WriteError, WriteResult, Writer};
 use crate::serialize::writer_unchecked::WriterUnchecked;
-
-const V_MULTIBYTE: u8 = 63;
-const S_8BYTE: u8 = 3 << 6;
-const S_4BYTE: u8 = 2 << 6;
-const S_2BYTE: u8 = 1 << 6;
-const S_1BYTE: u8 = 0 << 6;
-const S_HEADER: u8 = 0 << 6;
 
 /// Implement these basic byte operations in order
 /// to get a `Writer<CXS>` implementation for free

@@ -16,6 +16,7 @@
     reason = "each cast follows a range check; `TryFrom` is not const"
 )]
 
+use super::put::padding_len;
 use crate::discrim::DiscriminantEncoding;
 
 /// A const-compatible writer for TXS (Traditional XDR Serialization).
@@ -164,14 +165,11 @@ impl<const N: usize> ConstWriter<N> {
             "opaque length exceeds u32::MAX"
         );
         self.put_bytes(bytes);
-        let rem = bytes.len() % 4;
-        if rem != 0 {
-            let pad = 4 - rem;
-            let mut i = 0;
-            while i < pad {
-                self.put_byte(0);
-                i += 1;
-            }
+        let pad = padding_len(bytes.len());
+        let mut i = 0;
+        while i < pad {
+            self.put_byte(0);
+            i += 1;
         }
     }
 
@@ -248,8 +246,7 @@ pub const fn size_f64(_n: f64) -> usize {
 /// Returns the TXS encoded size of fixed-length opaque data (padded to 4-byte boundary).
 pub const fn size_opaque_fixed(len: usize) -> usize {
     assert!(len <= u32::MAX as usize, "opaque length exceeds u32::MAX");
-    let rem = len % 4;
-    if rem != 0 { len + 4 - rem } else { len }
+    len + padding_len(len)
 }
 
 /// Returns the TXS encoded size of variable-length opaque data
@@ -346,12 +343,7 @@ pub const fn max_size_opaque_fixed(len: usize) -> Option<usize> {
     if len > u32::MAX as usize {
         return None;
     }
-    let rem = len % 4;
-    if rem != 0 {
-        len.checked_add(4 - rem)
-    } else {
-        Some(len)
-    }
+    len.checked_add(padding_len(len))
 }
 
 /// Worst-case TXS encoded size of variable-length opaque data with declared
