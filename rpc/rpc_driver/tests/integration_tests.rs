@@ -395,7 +395,7 @@ mod tests {
         assert_eq!(client_handle.num_pending_requests(), 0);
     }
 
-    // Service that waits on a condition variable before responding
+    // Service that waits to be notified before responding
     struct BlockingEchoService {
         notify: Arc<tokio::sync::Notify>,
     }
@@ -569,11 +569,8 @@ mod tests {
         // Give client tasks a moment to start up
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
-        // Create a message that exceeds the max message size (0x100_0000 = 16,777,216 bytes)
-        // The message size includes both header and data, so we need data that makes
-        // the total exceed the limit. The header is typically around 100-200 bytes,
-        // so we'll create data that's larger than the max to be safe.
-        const MAX_MESSAGE_SIZE: usize = 0x100_0000; // 16,777,216 bytes
+        // The default limit, which counts the header as well as the data.
+        const MAX_MESSAGE_SIZE: usize = 0x100_0000;
         let large_data = vec![0u8; MAX_MESSAGE_SIZE + 1];
 
         // Try to send a call with data that's too large
@@ -749,8 +746,7 @@ mod tests {
                 .send_fire_and_forget(ProgVers::new(1, 1), 1, call_with(b"hello"))
                 .await;
         }
-        // ClientConnection dropped — begin_poison fires, aborting the read task
-        // and dropping the write half, which sends TCP FIN.
+        // Dropping the ClientConnection shuts down its socket.
         wait_for_closed(&closed, 1).await;
     }
 
@@ -878,7 +874,7 @@ mod tests {
 
         let blocker_clone = blocker.clone();
         tokio::spawn(async move {
-            // Connection 1 — blocking echo handler.
+            // Connection 1: blocking echo handler.
             let (r1, w1, _) = accept(&listener, 0x100_0000, 65536).await.unwrap();
             let h1 = Arc::new(ConnectionHandle::new(
                 w1,
@@ -894,7 +890,7 @@ mod tests {
                 let _ = launch_read_task(Arc::new(svc1), h1_clone, r1).await;
             });
 
-            // Connection 2 — normal echo handler.
+            // Connection 2: normal echo handler.
             let (r2, w2, _) = accept(&listener, 0x100_0000, 65536).await.unwrap();
             let h2 = Arc::new(ConnectionHandle::new(
                 w2,
@@ -1017,9 +1013,8 @@ mod tests {
         // read task to detect EOF and poison connection 1.
         barrier.notified().await;
 
-        // The retry loop below handles the case where the read task hasn't
-        // poisoned the connection yet — send_call will fail, and the next
-        // iteration will sweep the poisoned connection and open a fresh one.
+        // If the read task hasn't poisoned the connection yet, send_call fails
+        // and the next iteration sweeps the connection and opens a fresh one.
         let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(5);
         loop {
             match pool

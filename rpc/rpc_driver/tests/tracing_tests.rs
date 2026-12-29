@@ -129,10 +129,9 @@ async fn test_tracing_connection_and_call_spans() {
         .unwrap();
     assert_eq!(response, b"");
 
-    // Poison the client to close the connection — this drops the connection span.
     client.poison().await;
 
-    // Wait for the server-side span to close (server detects EOF and drops its span).
+    // Wait for the server-side span to be recorded.
     wait_for(&buf, r#"role="server""#).await;
 
     let output = buf.contents();
@@ -197,15 +196,14 @@ async fn test_tracing_spans_for_failed_calls() {
     let client = connect_client(&addr).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    // Call a non-existent program — this produces a normal RPC error response,
-    // not a tracing error. But the rpc_call span should still appear on both sides.
+    // A non-existent program is a normal RPC error response, not a tracing error.
     let err = client
         .send_call(ProgVers::new(999, 1), 0, call_with(b""))
         .await
         .unwrap_err();
     assert_eq!(err, RpcError::ProgUnavail);
 
-    // Call an invalid procedure — same, produces RPC error with rpc_call spans
+    // So is an invalid procedure.
     let err = client
         .send_call(ProgVers::new(100, 1), 99, call_with(b""))
         .await
@@ -299,7 +297,6 @@ async fn test_no_subscriber() {
     let client = connect_client(&addr).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    // Should work without any subscriber — no panics, no output
     let response = client
         .send_call(ProgVers::new(100, 1), 1, call_with(b"hello"))
         .await
@@ -348,8 +345,6 @@ async fn test_info_level_filters_rpc_calls() {
 
     let output = buf.contents();
 
-    // RPC call spans are DEBUG — should NOT appear at INFO level.
-    // This is the key assertion: the filter is working.
     assert!(
         !output.contains("rpc_call"),
         "rpc_call should not appear at INFO level:\n{output}"

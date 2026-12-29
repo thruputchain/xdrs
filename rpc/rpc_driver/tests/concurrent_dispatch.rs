@@ -44,8 +44,6 @@ impl RpcHandler for InlineCallbackService {
             1 => {
                 let peer = thruput_rpc_driver::peer();
                 // Call back to the client's EchoService on the same connection.
-                // This requires the read loop to process the REPLY while this
-                // handler is still running — only possible with concurrent dispatch.
                 let mut call = peer.call_buf();
                 call.extend_from_slice(data);
                 let response = peer.send_call(ECHO_PROG, 1, call).await?;
@@ -378,7 +376,7 @@ async fn test_concurrent_bidirectional_calls() {
     let client = connect_client_with_config(&addr, config).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    // Exceed the old 64-handler limit without gating callback progress.
+    // Suspended handlers are uncapped by default, so all of these complete.
     let n = 128;
     let mut handles = Vec::new();
     for i in 0..n {
@@ -433,10 +431,7 @@ async fn test_concurrent_throughput() {
     }
     let elapsed = start.elapsed();
 
-    // With concurrent dispatch: ~100ms (all sleep in parallel).
-    // With serial dispatch: ~1000ms (10 × 100ms sequentially).
-    // Use 500ms as threshold — well above concurrent, well below serial.
-    // (start_paused = true makes tokio::time::sleep deterministic.)
+    // Under paused time, concurrent dispatch takes ~100ms and serial ~1000ms.
     assert!(
         elapsed < Duration::from_millis(500),
         "expected concurrent completion in <500ms, took {elapsed:?} (serial dispatch?)",
@@ -498,8 +493,8 @@ async fn test_ready_handler_answered_inline() {
     assert_eq!(entered.load(Ordering::SeqCst), 20);
 }
 
-/// A handler that suspends still completes — it is moved into a task after the
-/// probe poll returns `Pending`, and must not lose the work already done.
+/// A handler that suspends is moved into a task after the probe poll returns
+/// `Pending`, and must not lose the work already done.
 #[tokio::test]
 async fn test_suspending_handler_completes_after_probe() {
     let entered = Arc::new(AtomicUsize::new(0));
@@ -617,12 +612,8 @@ async fn test_panic_does_not_stall_later_suspended_handlers() {
     assert_eq!(result.unwrap().unwrap(), b"after-panic");
 }
 
-/// Tests that the server shuts down cleanly when the client disconnects
-/// while handlers are still in-flight.
-///
-/// Dropping the client while slow handlers are executing exercises the
-/// teardown path: the reader task sees EOF, the dispatch loop exits,
-/// and the JoinSet drops, cancelling in-flight tasks.
+/// A client that disconnects while its handlers run gets errors for its calls,
+/// and the server keeps accepting connections.
 #[tokio::test(start_paused = true)]
 async fn test_client_disconnect_during_dispatch() {
     let delay = Duration::from_secs(10);
@@ -643,9 +634,7 @@ async fn test_client_disconnect_during_dispatch() {
     // Give the server time to receive and start dispatching all calls.
     tokio::time::sleep(Duration::from_millis(100)).await;
 
-    // Poison the client connection: drops the write half (sends TCP FIN)
-    // and fails all pending requests. The spawned tasks still hold Arc
-    // clones, but the connection is severed — the server sees EOF.
+    // Closes the connection though the spawned tasks still hold its handle.
     client.poison().await;
 
     // All in-flight calls should resolve with errors (not hang).

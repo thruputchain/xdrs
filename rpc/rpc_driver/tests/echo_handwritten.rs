@@ -502,10 +502,8 @@ mod tests {
 
     // -- Bidirectional RPC test --
 
-    // Server-side service that fires a callback to the client on takes_int,
-    // using the typed TestProgram_TestVersion_Client wrapper.
-    // The callback is spawned (fire-and-forget) since the read loop is
-    // synchronous — the handler must return before the reply can be processed.
+    // Server-side service whose takes_int calls the client back from a spawned
+    // task, through the typed TestProgram_TestVersion_Client wrapper.
     struct CallbackEchoService {
         callback_result: Arc<tokio::sync::Notify>,
     }
@@ -524,7 +522,6 @@ mod tests {
                 assert_eq!(result, i);
                 notify.notify_one();
             });
-            // Returning lets the serial read loop process the callback reply.
             Ok(i)
         }
         async fn takes_two_ints(&self, i1: i32, i2: i32) -> Result<i32, ProgramError> {
