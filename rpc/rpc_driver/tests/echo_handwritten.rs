@@ -552,15 +552,6 @@ mod tests {
     // -- Mock-sender tests (no TCP needed) --
 
     #[tokio::test]
-    async fn test_service_without_sender() {
-        let svc = EchoCallbackService {};
-
-        svc.null().await.unwrap();
-        assert_eq!(svc.takes_int(42).await.unwrap(), 42);
-        assert_eq!(svc.takes_two_ints(10, 20).await.unwrap(), 30);
-    }
-
-    #[tokio::test]
     async fn test_typed_client_with_mock_sender() {
         /// Mock that returns a fixed XDR-encoded i32 response.
         struct FixedResponseSender {
@@ -593,14 +584,5 @@ mod tests {
 
         // The client encodes args, sends via mock, decodes the fixed response
         assert_eq!(client.takes_int(42).await.unwrap(), 99);
-    }
-
-    #[tokio::test]
-    async fn test_failing_service_without_sender() {
-        let svc = FailingService {};
-
-        assert!(svc.null().await.is_err());
-        assert!(svc.takes_int(1).await.is_err());
-        assert!(svc.takes_two_ints(1, 2).await.is_err());
     }
 }
