@@ -300,32 +300,6 @@ async fn zero_suspended_cap_allows_ready_handlers_only() {
     .unwrap();
 }
 
-#[tokio::test]
-async fn test_bidirectional_rpc() {
-    // Server runs InlineCallbackService (prog=2, vers=1).
-    // On proc 1, it calls peer().send_call(ECHO_PROG, 1, call) — calling
-    // back to the CLIENT's EchoService on the same connection.
-    let addr = start_server(Box::new(InlineCallbackService)).await;
-
-    // Client registers EchoService so the server's callback has something to hit.
-    let mut client_services = ServiceMap::new();
-    client_services.add_service(Box::new(EchoService));
-    let config = ConnectionConfig::new(None, client_services);
-    let client = connect_client_with_config(&addr, config).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
-
-    // Call the server's InlineCallbackService (proc 1).
-    // The server will call back to our EchoService, then return the result.
-    let result = tokio::time::timeout(
-        Duration::from_secs(2),
-        client.send_call(CALLBACK_PROG, 1, call_with(b"roundtrip")),
-    )
-    .await;
-
-    assert!(result.is_ok(), "bidirectional call deadlocked (timeout)");
-    assert_eq!(result.unwrap().unwrap(), b"roundtrip");
-}
-
 /// Repeated callbacks must progress without any dispatch configuration.
 #[tokio::test]
 async fn test_repeated_bidirectional_calls() {
