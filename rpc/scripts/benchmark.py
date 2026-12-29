@@ -49,9 +49,15 @@ def main():
     if args.bin_dir:
         binaries = args.bin_dir.resolve()
     else:
+        # Aligned loops keep code placement out of the nanosecond primitives. `cargo rustc` adds
+        # the flag to the bench crate only, keeping any rustflags the runner configures.
+        build = command(['cargo', 'rustc', '-p', 'thruput-rpc-driver', '--bench', 'primitives',
+                         '--profile', 'bench', '--locked', '--message-format', 'json-render-diagnostics',
+                         '--', '-C', 'llvm-args=-align-loops=64'], stdout=subprocess.PIPE, env=env, timeout=600)
+        primitives = next(message['executable'] for message in map(json.loads, build.stdout.splitlines())
+                          if message.get('reason') == 'compiler-artifact' and message.get('executable'))
         with (output / 'primitives.json').open('w') as stdout:
-            command(['cargo', 'bench', '-p', 'thruput-rpc-driver', '--bench', 'primitives',
-                     '--locked', '--', *(['--quick'] if args.quick else [])], stdout=stdout, env=env, timeout=600)
+            command([primitives, *(['--quick'] if args.quick else [])], stdout=stdout, env=env, timeout=600)
         command(['cargo', 'build', '--release', '--locked', '-p', 'rpc-smoke'], env=env, timeout=600)
         # Ask Cargo instead of assuming CARGO_TARGET_DIR is unset.
         cargo_metadata = json.loads(command(['cargo', 'metadata', '--no-deps', '--format-version', '1'],
