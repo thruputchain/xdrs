@@ -5,25 +5,21 @@
 //! subscriber, which must not race with other tests in the same process.
 //!
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use common::{call_with, start_server};
 use thruput_rpc_driver::{
-    CallBuf, ConnectionConfig, ProgVers, RpcError, RpcServer, connect_client_with_config,
-    handler::RpcHandler, handler::ServiceMap,
+    ConnectionConfig, ProgVers, RpcError, connect_client_with_config, handler::RpcHandler,
 };
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
 const ECHO_PROG: ProgVers = ProgVers::new(1, 1);
-
-fn call_with(payload: &[u8]) -> CallBuf {
-    let mut call = CallBuf::new();
-    call.extend_from_slice(payload);
-    call
-}
 
 /// Proc 0 never awaits; proc 1 yields first.
 struct MixedService;
@@ -90,12 +86,7 @@ async fn ready_handlers_take_the_inline_path() {
         )
         .init();
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let mut services = ServiceMap::new();
-    services.add_service(Box::new(MixedService));
-    let config = ConnectionConfig::new(None, services);
-    RpcServer::new_with_config(listener, config).spawn();
+    let addr = start_server(Box::new(MixedService)).await;
 
     let client = connect_client_with_config(&addr, ConnectionConfig::default())
         .await

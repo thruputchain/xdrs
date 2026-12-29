@@ -1,5 +1,7 @@
+mod common;
+
 use thruput_rpc_driver::{
-    CallBuf, connection::ConnectionHandle, handler::ServiceMap, tasks::launch_read_task,
+    connection::ConnectionHandle, handler::ServiceMap, tasks::launch_read_task,
     tcp_connection::connect,
 };
 use tokio::net::TcpListener;
@@ -10,12 +12,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Weak};
 
-    fn call_with(payload: &[u8]) -> CallBuf {
-        let mut call = CallBuf::new();
-        call.extend_from_slice(payload);
-        call
-    }
-
     use async_trait::async_trait;
     use thruput_rpc_driver::{
         ConnectionConfig, ProgVers, RpcError, RpcSender, RpcServer, connect_client,
@@ -23,6 +19,7 @@ mod tests {
     };
     use tokio::io::AsyncReadExt;
 
+    use super::common::{call_with, start_server, start_server_with_config};
     use super::*;
     struct EchoCallbackService {}
 
@@ -58,12 +55,8 @@ mod tests {
                     let mut buf = [0u8; 1];
                     loop {
                         match stream.read(&mut buf).await {
-                            Ok(0) => {
-                                closed_for_conn.fetch_add(1, Ordering::SeqCst);
-                                break;
-                            }
-                            Ok(_) => {}
-                            Err(_) => {
+                            Ok(1..) => {}
+                            Ok(0) | Err(_) => {
                                 closed_for_conn.fetch_add(1, Ordering::SeqCst);
                                 break;
                             }
@@ -204,15 +197,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_rpc_server() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let mut service_map = ServiceMap::new();
-        service_map.add_service(Box::new(EchoCallbackService {}));
-
-        let server = RpcServer::new(listener, service_map);
-
-        server.spawn();
+        let addr = start_server(Box::new(EchoCallbackService {})).await;
 
         let (client_read, client_write) = connect(addr, 0x100_0000, 65536).await.unwrap();
 
@@ -269,22 +254,13 @@ mod tests {
         }
     }
 
-    async fn start_sleepy_server(
-        delay: std::time::Duration,
-        config: impl FnOnce(ConnectionConfig) -> ConnectionConfig,
-    ) -> SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let mut services = ServiceMap::new();
-        services.add_service(Box::new(SleepyEchoService { delay }));
-        RpcServer::new_with_config(listener, config(ConnectionConfig::new(None, services))).spawn();
-        addr
-    }
-
     /// Pipelined ready calls all complete without selecting a dispatch mode.
     #[tokio::test]
     async fn pipelined_calls_all_get_prompt_answers() {
-        let addr = start_sleepy_server(std::time::Duration::ZERO, |config| config).await;
+        let addr = start_server(Box::new(SleepyEchoService {
+            delay: std::time::Duration::ZERO,
+        }))
+        .await;
         let client = Arc::new(connect_client(&addr).await.unwrap());
         let calls: Vec<_> = (0..8u8)
             .map(|i| {
@@ -339,7 +315,7 @@ mod tests {
     #[tokio::test]
     async fn completed_reply_is_not_delayed_by_a_slow_later_handler() {
         let slow = std::time::Duration::from_millis(800);
-        let addr = start_sleepy_server(slow, |config| config).await;
+        let addr = start_server(Box::new(SleepyEchoService { delay: slow })).await;
         let (mut read, mut write) = connect(&addr, 1 << 20, 65536).await.unwrap();
 
         // One write, so the server buffers both records before it dispatches
@@ -422,23 +398,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_client_closes_connection_server_poison() {
-        // Set up RpcServer with a blocking service
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
         let notify = Arc::new(tokio::sync::Notify::new());
-        let service = BlockingEchoService {
+        let addr = start_server(Box::new(BlockingEchoService {
             notify: notify.clone(),
-        };
-
-        let mut service_map = ServiceMap::new();
-        service_map.add_service(Box::new(service));
-
-        let server = RpcServer::new(listener, service_map);
-        let server_handle = server.clone();
-
-        // Start server in background
-        server_handle.spawn();
+        }))
+        .await;
 
         // Give server a moment to start
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
@@ -503,18 +467,10 @@ mod tests {
     #[tokio::test]
     async fn test_custom_max_message_size() {
         // Set up RpcServer with a custom max message size of 1KB
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
         let mut service_map = ServiceMap::new();
         service_map.add_service(Box::new(EchoCallbackService {}));
 
-        let server =
-            RpcServer::new_with_config(listener, ConnectionConfig::new(Some(1024), service_map));
-        let server_handle = server.clone();
-
-        // Start server in background
-        server_handle.spawn();
+        let addr = start_server_with_config(ConnectionConfig::new(Some(1024), service_map)).await;
 
         // Give server a moment to start
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
@@ -547,18 +503,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_message_too_large() {
-        // Set up RpcServer
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let mut service_map = ServiceMap::new();
-        service_map.add_service(Box::new(EchoCallbackService {}));
-
-        let server = RpcServer::new(listener, service_map);
-        let server_handle = server.clone();
-
-        // Start server in background
-        server_handle.spawn();
+        let addr = start_server(Box::new(EchoCallbackService {})).await;
 
         // Give server a moment to start
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
@@ -600,18 +545,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_message_too_large_for_encode() {
-        // Set up RpcServer
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let mut service_map = ServiceMap::new();
-        service_map.add_service(Box::new(EchoCallbackService {}));
-
-        let server = RpcServer::new(listener, service_map);
-        let server_handle = server.clone();
-
-        // Start server in background
-        server_handle.spawn();
+        let addr = start_server(Box::new(EchoCallbackService {})).await;
 
         // Give server a moment to start
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
@@ -1071,15 +1005,11 @@ mod tests {
             }
         }
 
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let mut services = ServiceMap::new();
-        services.add_service(Box::new(CountingService {
+        let addr = start_server(Box::new(CountingService {
             count: dispatch_count.clone(),
             notify: notify.clone(),
-        }));
-        let server = RpcServer::new(listener, services);
-        server.spawn();
+        }))
+        .await;
 
         let client = connect_client(&addr).await.unwrap();
 

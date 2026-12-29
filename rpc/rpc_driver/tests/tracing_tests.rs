@@ -1,15 +1,14 @@
 //! Tests that verify tracing instrumentation produces expected spans and events.
 
+mod common;
+
 use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use thruput_rpc_driver::{
-    CallBuf, ProgVers, RpcError, RpcServer, connect_client, handler::RpcHandler,
-    handler::ServiceMap,
-};
-use tokio::net::TcpListener;
+use common::{call_with, start_server};
+use thruput_rpc_driver::{ProgVers, RpcError, connect_client, handler::RpcHandler};
 use tracing_subscriber::fmt::format::FmtSpan;
 
 /// tracing caches each callsite's interest process-wide. While another test
@@ -18,12 +17,6 @@ use tracing_subscriber::fmt::format::FmtSpan;
 /// and the test then sees, say, `rpc_call` without its `rpc_connection`
 /// parent. Each test holds this for its whole run.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-fn call_with(payload: &[u8]) -> CallBuf {
-    let mut call = CallBuf::new();
-    call.extend_from_slice(payload);
-    call
-}
 
 /// Thread-safe buffer that captures tracing output for assertions.
 #[derive(Clone)]
@@ -104,13 +97,7 @@ async fn test_tracing_connection_and_call_spans() {
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
 
-    // Start server
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let mut services = ServiceMap::new();
-    services.add_service(Box::new(EchoService));
-    let server = RpcServer::new(listener, services);
-    server.spawn();
+    let addr = start_server(Box::new(EchoService)).await;
 
     // Connect and make a call
     let client = connect_client(&addr).await.unwrap();
@@ -187,12 +174,7 @@ async fn test_tracing_spans_for_failed_calls() {
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let mut services = ServiceMap::new();
-    services.add_service(Box::new(EchoService));
-    let server = RpcServer::new(listener, services);
-    server.spawn();
+    let addr = start_server(Box::new(EchoService)).await;
 
     let client = connect_client(&addr).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -241,12 +223,7 @@ async fn test_tracing_span_nesting() {
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let mut services = ServiceMap::new();
-    services.add_service(Box::new(EchoService));
-    let server = RpcServer::new(listener, services);
-    server.spawn();
+    let addr = start_server(Box::new(EchoService)).await;
 
     let client = connect_client(&addr).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -288,13 +265,7 @@ async fn test_tracing_span_nesting() {
 #[tokio::test]
 async fn test_no_subscriber() {
     let _serial = SERIAL.lock().await;
-    // No subscriber installed — tracing macros are no-ops, no panics.
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let mut services = ServiceMap::new();
-    services.add_service(Box::new(EchoService));
-    let server = RpcServer::new(listener, services);
-    server.spawn();
+    let addr = start_server(Box::new(EchoService)).await;
 
     let client = connect_client(&addr).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -324,12 +295,7 @@ async fn test_info_level_filters_rpc_calls() {
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let mut services = ServiceMap::new();
-    services.add_service(Box::new(EchoService));
-    let server = RpcServer::new(listener, services);
-    server.spawn();
+    let addr = start_server(Box::new(EchoService)).await;
 
     let client = connect_client(&addr).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
